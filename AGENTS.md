@@ -151,47 +151,78 @@ iNNerd Files (innerd-files), following all the same rules.
 
 ## Current status
 
-- Date: 2026-12-26. **Steps 1 and 2 of 3 (basic first version) are written;
-  the APK has NOT been built yet.** Next: push and let CI build it, fix any
-  errors, test on the Xiaomi 14T. Then **step 3: now-playing screen** (seek
-  bar, shuffle, repeat).
+- Date: 2026-12-26. **The basic first version (steps 1-3) is code complete;
+  the APK has NOT been built yet**, so it is not verified on Android.
+- Next: push, let CI run `assembleRelease`/`assembleDebug`, fix any compile
+  errors (the Compose UI has never been compiled), then test on the Xiaomi
+  14T with the checklist below. No new features before that.
 
 ### Built
 - Step 1: welcome and denied screens, song list from MediaStore, cached cover
   thumbnails, Rust search and sort, empty states, About, light/dark, icon.
 - Step 2: `playback/PlaybackService` (ExoPlayer + MediaSessionService,
   audio-only renderers, audio focus, pause on unplug, small local-file
-  buffers, next-track preload, skips an unplayable file), notification and
-  lock-screen controls with cover, notification permission on Android 13+
-  (asked once), tap a song to play the shown list as the queue, teal pill
-  mini-player, queue sheet with jump to song.
-- The controller connects only while the app is visible. There is no position
-  polling: nothing shows a position yet. Step 3 must add it only while the
-  now-playing screen is visible, outside the song list's recomposition.
+  buffers, next-track preload), notification and lock-screen controls,
+  notification permission on Android 13+, mini-player, queue sheet.
+- Step 3: now-playing screen (`ui/NowPlayingScreen.kt`, `ui/SeekBar.kt`):
+  opens from the mini-player, closes by chevron, swipe down or Back; cover
+  colour gradient that follows light/dark; large cover; seek bar; shuffle,
+  previous, play/pause, next, repeat off/all/one. A-Z index
+  (`ui/AlphabetIndex.kt`, `TitleIndex.kt`) when sorted by title and not
+  searching: `#`, A-Z, and one Persian entry when Persian titles exist.
+- `CoverColor.kt`: own hue-bucket colour pick, no palette library. The colour
+  is cached in memory per album; the large cover is not cached.
+- Shuffle and repeat are saved by the service (preferences "player"). With
+  shuffle on, the current song is first in the shuffled order, so all others
+  follow. The queue sheet lists songs in list order, not shuffled order.
+- `androidx.compose.animation:animation` (version from the BOM) is now listed
+  explicitly; it was already in the app through foundation.
+
+### Audio focus (checked in the Media3 1.11.2 source, not on a phone)
+- Media3 resumes after a temporary loss only while "play when ready" is still
+  true. Pausing (also during a call) clears it; a permanent loss clears it.
+- Stop, which dismissing the notification sends, does not clear it, so the
+  service now clears it when the player goes idle without an error.
+- While a call suppresses playback the UI shows Play. To cancel the automatic
+  resume then, dismiss the notification or use a headset pause button.
+- A queue of only unplayable files now stops instead of looping with repeat.
+
+### Playback notes
+- The controller connects only while the app is visible. The position is read
+  about twice a second, only by the seek bar, while playing and visible.
 - Playback keeps going when the app is swiped away. If it is paused at that
-  moment, the service stops (Media3 default). The queue is not restored after
-  the service stops.
+  moment, the service stops. The queue is not restored after that.
 - No extra R8 rules for Media3: its libraries include their own.
 
+### Optimization check (by reading the code and build files)
+R8 and resource shrinking, arm64-v8a only, vector icons only, no unused
+strings/drawables, Rust release profile, baseline profile + profileinstaller,
+first-chunk loading, size-limited thumbnail caches, no polling except the
+visible seek bar, gapless preload.
+
 ### Tested (on Linux, without the Android SDK)
-- `cargo test --locked`: 13 tests passed (Rust unchanged since step 1).
-- Step 1 bridge test: Kotlin to Rust on the JVM with 20,000 songs.
-- Playback package, `LibraryViewModel.kt`, `MediaLibrary.kt` and
-  `ArtworkLoader.kt` type-check against Media3 1.11.2 sources and an API 36
-  `android.jar`, with stand-ins for Compose state, lifecycle and `R`.
-- XML parses.
+- `cargo test --locked`: 13 tests passed (Rust unchanged).
+- `coverColor` and `titleIndex` run on the JVM: 17 checks passed, with titles
+  ordered by the real Rust sort key.
+- `playback/`, `LibraryViewModel.kt`, `MediaLibrary.kt`, `ArtworkLoader.kt`
+  and `CoverColor.kt` type-check with Kotlin 2.5.0 against Media3 1.11.2
+  sources and an API 36 `android.jar`, with stand-ins for Compose state,
+  lifecycle, `R` and the UniFFI classes.
+- All app Kotlin files have no syntax errors; XML parses.
 
 ### NOT tested
-The Gradle build, cargo-ndk cross-compile, all Compose UI and `MainActivity`,
-R8/shrinking, baseline profile, and everything at run time on Android:
-playback, background, notification, lock screen, Bluetooth, headphone unplug,
-audio focus, gapless, very large queues.
+The Gradle build, cargo-ndk cross-compile, compile of all Compose UI and
+`MainActivity`, R8/shrinking, baseline profile, and everything at run time on
+Android.
 
-### Phone checklist for step 2
-Tap a song; screen off; swipe the app away while playing; notification and
-lock-screen buttons and cover; Bluetooth buttons; unplug headphones; take a
-call; deny notifications; queue jump; last list row above the mini-player;
-search with the keyboard open while playing.
+### Phone checklist
+Tap a song; open now-playing; seek by drag and tap; swipe down, chevron, Back;
+shuffle and each repeat mode, then restart the app; rotate; light and dark;
+A-Z index including the Persian entry; screen off; swipe the app away while
+playing; notification and lock-screen buttons and cover; Bluetooth buttons;
+unplug headphones; take a call while playing (resumes), while paused (stays
+paused), and dismiss the notification during a call (stays stopped); deny
+notifications; queue jump; last list row above the mini-player.
 
 ### Versions (checked 2026-12-26)
 | Item | Version |
@@ -227,8 +258,6 @@ search with the keyboard open while playing.
   is stripped. A host C linker is therefore needed (on Windows, the MSVC
   build tools).
 - `app/src/main/baseline-prof.txt` is hand-written, not measured on a device.
-- The A-Z index from the UI style was not in the step 1 or 2 lists and is not
-  built.
 
 ## Changelog
 
@@ -239,3 +268,6 @@ search with the keyboard open while playing.
   permission screens, light and dark themes. Playback is not included yet.
 - 2026-12-26: Music playback. Tap a song to play it, with background play,
   notification and lock-screen controls, a mini-player and a queue list.
+- 2026-12-26: Basic first version complete. New now-playing screen with cover
+  colours, seek bar, shuffle and repeat; A-Z index in the song list; music no
+  longer stays ready to restart after the notification is dismissed.

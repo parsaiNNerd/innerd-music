@@ -1,6 +1,9 @@
 package io.github.parsainnerd.musicplayer.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,8 +58,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +82,8 @@ fun TracksScreen(viewModel: LibraryViewModel) {
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var details by remember { mutableStateOf<Song?>(null) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
+    var showPlayer by rememberSaveable { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     // Changes only when a song is first loaded or the queue is cleared.
     val hasSong by remember { derivedStateOf { viewModel.player.nowPlaying != null } }
     val closeSearch = {
@@ -85,7 +92,9 @@ fun TracksScreen(viewModel: LibraryViewModel) {
     }
     BackHandler(enabled = searching, onBack = closeSearch)
 
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+    // Hidden from screen readers while the now-playing screen covers it.
+    val covered = if (showPlayer && hasSong) Modifier.clearAndSetSemantics {} else Modifier
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize().then(covered)) {
         Column(
             Modifier.windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -101,17 +110,30 @@ fun TracksScreen(viewModel: LibraryViewModel) {
                 shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
-                SongList(viewModel, miniPlayerShown = hasSong, onDetails = { details = it })
+                SongList(viewModel, searching, miniPlayerShown = hasSong, onDetails = { details = it })
             }
             // Below the list, not over it, so the last rows stay reachable.
             if (hasSong) {
                 MiniPlayer(
                     viewModel,
+                    onOpen = {
+                        focusManager.clearFocus()
+                        showPlayer = true
+                    },
                     onQueue = { showQueue = true },
                     modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
                 )
             }
         }
+    }
+
+    // Composed after the search handler, so Back closes this screen first.
+    AnimatedVisibility(
+        visible = showPlayer && hasSong,
+        enter = slideInVertically { it },
+        exit = slideOutVertically { it },
+    ) {
+        NowPlayingScreen(viewModel, onClose = { showPlayer = false })
     }
 
     if (showQueue && hasSong) {
@@ -227,7 +249,12 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> U
 }
 
 @Composable
-private fun SongList(viewModel: LibraryViewModel, miniPlayerShown: Boolean, onDetails: (Song) -> Unit) {
+private fun SongList(
+    viewModel: LibraryViewModel,
+    searching: Boolean,
+    miniPlayerShown: Boolean,
+    onDetails: (Song) -> Unit,
+) {
     val songs = viewModel.songs
     // Includes the keyboard, so the last results can scroll above it.
     // With the mini-player shown, it takes this space instead.
@@ -241,13 +268,23 @@ private fun SongList(viewModel: LibraryViewModel, miniPlayerShown: Boolean, onDe
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        else -> LazyColumn(
-            state = viewModel.listState,
-            contentPadding = bottom,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            items(songs, key = { it.id }, contentType = { "song" }) { song ->
-                SongRow(song, viewModel.artwork, viewModel::play, onDetails)
+        else -> Box(Modifier.fillMaxSize()) {
+            val indexed = viewModel.sort == SortOrder.TITLE && !searching
+            LazyColumn(
+                state = viewModel.listState,
+                contentPadding = bottom,
+                modifier = Modifier.fillMaxSize().padding(end = if (indexed) INDEX_WIDTH else 0.dp),
+            ) {
+                items(songs, key = { it.id }, contentType = { "song" }) { song ->
+                    SongRow(song, viewModel.artwork, viewModel::play, onDetails)
+                }
+            }
+            if (indexed) {
+                AlphabetIndex(
+                    songs,
+                    onJump = { viewModel.listState.requestScrollToItem(it) },
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(bottom).padding(vertical = 8.dp),
+                )
             }
         }
     }
@@ -327,7 +364,7 @@ private fun InfoDialog(title: String, onDismiss: () -> Unit, content: @Composabl
     )
 }
 
-private fun formatDuration(milliseconds: Long): String {
+internal fun formatDuration(milliseconds: Long): String {
     val total = milliseconds / 1000
     val hours = total / 3600
     val minutes = total / 60 % 60

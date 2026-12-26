@@ -26,6 +26,10 @@ data class NowPlaying(
     val title: String,
     val artist: String,
     val showPlay: Boolean,
+    val isPlaying: Boolean,
+    val shuffle: Boolean,
+    val repeatMode: Int,
+    val durationMs: Long,
     val canPrevious: Boolean,
     val canNext: Boolean,
 )
@@ -59,6 +63,11 @@ class PlayerConnection(private val context: Context) : Player.Listener {
     var currentIndex by mutableStateOf(0)
         private set
 
+    /** Changes when the position may have jumped, so a seek bar reads it again. */
+    var positionRevision by mutableStateOf(0)
+        private set
+    val isConnected get() = controller != null
+
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pending: ((MediaController) -> Unit)? = null
@@ -89,6 +98,7 @@ class PlayerConnection(private val context: Context) : Player.Listener {
         connected.addListener(this)
         readQueue(connected)
         readState(connected)
+        positionRevision++
         pending?.invoke(connected)
         pending = null
     }
@@ -124,6 +134,22 @@ class PlayerConnection(private val context: Context) : Player.Listener {
 
     fun next() = withController { it.seekToNext() }
 
+    /** The playback position, or null while not connected. */
+    fun position(): Long? = controller?.currentPosition
+
+    fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs) }
+
+    fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+
+    /** Off, all, one, and off again. */
+    fun cycleRepeat() = withController {
+        it.repeatMode = when (it.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
     fun jumpTo(index: Int) = withController {
         if (index < it.mediaItemCount) {
             it.seekTo(index, 0L)
@@ -135,6 +161,9 @@ class PlayerConnection(private val context: Context) : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.contains(Player.EVENT_TIMELINE_CHANGED)) readQueue(player)
         readState(player)
+        if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_IS_PLAYING_CHANGED)) {
+            positionRevision++
+        }
     }
 
     private fun readQueue(player: Player) {
@@ -152,6 +181,11 @@ class PlayerConnection(private val context: Context) : Player.Listener {
                 title = it.mediaMetadata.title?.toString().orEmpty(),
                 artist = it.mediaMetadata.artist?.toString().orEmpty(),
                 showPlay = Util.shouldShowPlayButton(player),
+                isPlaying = player.isPlaying,
+                shuffle = player.shuffleModeEnabled,
+                repeatMode = player.repeatMode,
+                // Not known until the file is prepared; the library's value fills in.
+                durationMs = player.duration.takeIf { ms -> ms > 0 } ?: it.mediaMetadata.durationMs ?: 0L,
                 canPrevious = player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS),
                 canNext = player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT),
             )

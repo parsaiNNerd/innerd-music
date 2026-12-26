@@ -1,5 +1,6 @@
 package io.github.parsainnerd.musicplayer.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +26,12 @@ import io.github.parsainnerd.musicplayer.R
 
 /** Reads the playback state itself, so changes here never recompose the song list. */
 @Composable
-fun MiniPlayer(viewModel: LibraryViewModel, onQueue: () -> Unit, modifier: Modifier = Modifier) {
+fun MiniPlayer(
+    viewModel: LibraryViewModel,
+    onOpen: () -> Unit,
+    onQueue: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val player = viewModel.player
     val playing = player.nowPlaying ?: return
     Surface(
@@ -35,7 +41,10 @@ fun MiniPlayer(viewModel: LibraryViewModel, onQueue: () -> Unit, modifier: Modif
         modifier = modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth(),
     ) {
         Row(
-            Modifier.height(64.dp).padding(start = 9.dp, end = 6.dp),
+            Modifier
+                .clickable(onClickLabel = stringResource(R.string.now_playing), onClick = onOpen)
+                .height(64.dp)
+                .padding(start = 9.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Cover(viewModel.songFor(playing.mediaId), viewModel.artwork, 46.dp, CircleShape)

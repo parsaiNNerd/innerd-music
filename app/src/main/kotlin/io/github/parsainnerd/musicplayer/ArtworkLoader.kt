@@ -17,13 +17,20 @@ import kotlinx.coroutines.withContext
 
 private const val DISK_LIMIT_BYTES = 20L * 1024 * 1024
 private const val TRIM_EVERY = 200
+private const val COLOR_SAMPLE = 32
 
-/** Cover thumbnails with a size-limited memory cache and disk cache. */
+/** The large cover of the now-playing screen and its main colour. */
+class CoverArt(val bitmap: Bitmap, val color: Int)
+
+/** Cover thumbnails with a size-limited memory cache and disk cache, plus the large cover. */
 class ArtworkLoader(context: Context) {
     private val resolver = context.contentResolver
     private val directory = File(context.cacheDir, "artwork")
     private val pixels = (56 * context.resources.displayMetrics.density).toInt().coerceAtMost(192)
+    private val largePixels = context.resources.displayMetrics.run { minOf(widthPixels, heightPixels) }
+        .coerceAtMost(1080)
     private val dispatcher = Dispatchers.IO.limitedParallelism(4)
+    private val colors = ConcurrentHashMap<String, Int>()
     private val writes = AtomicInteger()
     private val missing: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val memory = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 16).toInt()) {
@@ -38,10 +45,25 @@ class ArtworkLoader(context: Context) {
         if (key in missing) return null
         return withContext(dispatcher) {
             val file = File(directory, "$key.jpg")
-            val bitmap = readDisk(file) ?: decode(song)?.also { writeDisk(file, it) }
+            val bitmap = readDisk(file) ?: decode(song, pixels)?.also { writeDisk(file, it) }
             if (bitmap == null) missing += key else memory.put(key, bitmap)
             bitmap
         }
+    }
+
+    /**
+     * The large cover, for the now-playing screen only. It is not kept in a cache;
+     * the colour is remembered per album.
+     */
+    suspend fun loadLarge(song: Song): CoverArt? {
+        val bitmap = withContext(dispatcher) { decode(song, largePixels) } ?: return null
+        val color = colors[song.albumArtUri] ?: withContext(Dispatchers.Default) {
+            val sample = Bitmap.createScaledBitmap(bitmap, COLOR_SAMPLE, COLOR_SAMPLE, true)
+            val values = IntArray(COLOR_SAMPLE * COLOR_SAMPLE)
+            sample.getPixels(values, 0, COLOR_SAMPLE, 0, 0, COLOR_SAMPLE, COLOR_SAMPLE)
+            coverColor(values)
+        }.also { colors[song.albumArtUri] = it }
+        return CoverArt(bitmap, color)
     }
 
     // MediaStore can reuse ids after a rescan; the date keeps old covers from matching.
@@ -53,11 +75,11 @@ class ArtworkLoader(context: Context) {
         return BitmapFactory.decodeFile(file.path)
     }
 
-    private fun decode(song: Song): Bitmap? = try {
+    private fun decode(song: Song, size: Int): Bitmap? = try {
         if (Build.VERSION.SDK_INT >= 29) {
-            shrink(resolver.loadThumbnail(Uri.parse(song.contentUri), Size(pixels, pixels), null))
+            shrink(resolver.loadThumbnail(Uri.parse(song.contentUri), Size(size, size), null), size)
         } else {
-            decodeAlbumArt(Uri.parse(song.albumArtUri))
+            decodeAlbumArt(Uri.parse(song.albumArtUri), size)
         }
     } catch (_: IOException) {
         null // No cover: the placeholder stays.
@@ -65,21 +87,21 @@ class ArtworkLoader(context: Context) {
         null // Damaged or unreadable picture.
     }
 
-    private fun decodeAlbumArt(uri: Uri): Bitmap? {
+    private fun decodeAlbumArt(uri: Uri, size: Int): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         var sample = 1
-        while (minOf(options.outWidth, options.outHeight) / (sample * 2) >= pixels) sample *= 2
+        while (minOf(options.outWidth, options.outHeight) / (sample * 2) >= size) sample *= 2
         options.inJustDecodeBounds = false
         options.inSampleSize = sample
-        return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }?.let(::shrink)
+        return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }?.let { shrink(it, size) }
     }
 
-    private fun shrink(source: Bitmap): Bitmap {
+    private fun shrink(source: Bitmap, size: Int): Bitmap {
         val longest = maxOf(source.width, source.height)
-        if (longest <= pixels) return source
-        val width = (source.width * pixels / longest).coerceAtLeast(1)
-        val height = (source.height * pixels / longest).coerceAtLeast(1)
+        if (longest <= size) return source
+        val width = (source.width * size / longest).coerceAtLeast(1)
+        val height = (source.height * size / longest).coerceAtLeast(1)
         return Bitmap.createScaledBitmap(source, width, height, true)
     }
 

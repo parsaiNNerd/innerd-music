@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -13,12 +14,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import io.github.parsainnerd.musicplayer.MainActivity
 import io.github.parsainnerd.musicplayer.R
+import kotlin.random.Random
 
 /** Owns the player so music continues with the screen off or the app swiped away. */
 @OptIn(UnstableApi::class)
@@ -50,12 +53,45 @@ class PlaybackService : MediaSessionService() {
             .build()
         // Prepare the next track early for gapless changes.
         player.preloadConfiguration = ExoPlayer.PreloadConfiguration(5_000_000L)
+        val preferences = getSharedPreferences("player", MODE_PRIVATE)
+        player.repeatMode = preferences.getInt("repeat", Player.REPEAT_MODE_OFF)
+        player.shuffleModeEnabled = preferences.getBoolean("shuffle", false)
         player.addListener(object : Player.Listener {
+            private var failures = 0
+
             override fun onPlayerError(error: PlaybackException) {
-                // A deleted or damaged file should not stop the queue.
-                if (player.hasNextMediaItem()) {
+                // A deleted or damaged file should not stop the queue, but a queue
+                // of only such files must not be retried forever with repeat on.
+                if (++failures < player.mediaItemCount && player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
                     player.prepare()
+                } else {
+                    player.playWhenReady = false
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (player.playbackState == Player.STATE_READY) failures = 0
+                // Stop (also sent when the notification is dismissed) keeps the wish
+                // to play. Drop it, so nothing can restart the music by itself.
+                if (player.playbackState == Player.STATE_IDLE && player.playerError == null) {
+                    player.playWhenReady = false
+                }
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                preferences.edit().putInt("repeat", repeatMode).apply()
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                preferences.edit().putBoolean("shuffle", shuffleModeEnabled).apply()
+                if (shuffleModeEnabled) shuffleFromCurrent(player)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                    failures = 0
+                    if (player.shuffleModeEnabled) shuffleFromCurrent(player)
                 }
             }
         })
@@ -76,6 +112,20 @@ class PlaybackService : MediaSessionService() {
         val notification = DefaultMediaNotificationProvider.Builder(this).build()
         notification.setSmallIcon(R.drawable.ic_note)
         setMediaNotificationProvider(notification)
+    }
+
+    /** Puts the current song first in the shuffled order, so every other song follows it. */
+    private fun shuffleFromCurrent(player: ExoPlayer) {
+        val count = player.mediaItemCount
+        if (count < 2) return
+        val order = IntArray(count) { it }
+        for (i in count - 1 downTo 1) {
+            val j = Random.nextInt(i + 1)
+            order[i] = order[j].also { order[j] = order[i] }
+        }
+        val current = order.indexOf(player.currentMediaItemIndex)
+        order[current] = order[0].also { order[0] = order[current] }
+        player.setShuffleOrder(DefaultShuffleOrder(order, Random.nextLong()))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
