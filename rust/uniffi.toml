@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "io.github.parsainnerd.musicplayer.core"
+android = true
+generate_immutable_records = true

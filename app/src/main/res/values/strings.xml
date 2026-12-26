@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Music</string>
+    <string name="welcome_body">To find and play the songs on your phone, Music needs permission to access your audio files.\n\nNothing leaves your phone.</string>
+    <string name="welcome_continue">Continue</string>
+    <string name="denied_title">Permission needed</string>
+    <string name="denied_body">Without access to your audio files, Music can’t show your songs. Allow it here, or turn it on in Settings under Permissions.</string>
+    <string name="ask_again">Ask again</string>
+    <string name="open_settings">Open settings</string>
+    <string name="tracks">Tracks</string>
+    <string name="search">Search</string>
+    <string name="search_hint">Title, artist or album</string>
+    <string name="close_search">Close search</string>
+    <string name="clear_search">Clear</string>
+    <string name="more_options">More options</string>
+    <string name="sort_by">Sort by</string>
+    <string name="sort_title">Title</string>
+    <string name="sort_artist">Artist</string>
+    <string name="sort_date">Date added</string>
+    <string name="sort_duration">Duration</string>
+    <string name="about">About</string>
+    <string name="version">Version %1$s</string>
+    <string name="ok">OK</string>
+    <string name="details">Details</string>
+    <string name="album">Album</string>
+    <string name="unknown_artist">Unknown</string>
+    <string name="no_songs">No songs found</string>
+    <string name="no_results">No search results</string>
+</resources>

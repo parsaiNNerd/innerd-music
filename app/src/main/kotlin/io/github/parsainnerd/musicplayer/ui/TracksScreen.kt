@@ -1,0 +1,319 @@
+package io.github.parsainnerd.musicplayer.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.parsainnerd.musicplayer.ArtworkLoader
+import io.github.parsainnerd.musicplayer.BuildConfig
+import io.github.parsainnerd.musicplayer.LibraryViewModel
+import io.github.parsainnerd.musicplayer.R
+import io.github.parsainnerd.musicplayer.core.Song
+import io.github.parsainnerd.musicplayer.core.SortOrder
+import java.util.Locale
+
+@Composable
+fun TracksScreen(viewModel: LibraryViewModel) {
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    var details by remember { mutableStateOf<Song?>(null) }
+    val closeSearch = {
+        searching = false
+        viewModel.search("")
+    }
+    BackHandler(enabled = searching, onBack = closeSearch)
+
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Column(
+            Modifier.windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            ),
+        ) {
+            if (searching) {
+                SearchBar(viewModel.query, viewModel::search, closeSearch)
+            } else {
+                TitleBar(viewModel.sort, viewModel::sortBy, { searching = true }, { showAbout = true })
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                SongList(viewModel, onDetails = { details = it })
+            }
+        }
+    }
+
+    if (showAbout) {
+        InfoDialog(stringResource(R.string.app_name), { showAbout = false }) {
+            Text(stringResource(R.string.version, BuildConfig.VERSION_NAME))
+        }
+    }
+    details?.let { song ->
+        InfoDialog(song.title, { details = null }) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val artist = song.artist.ifBlank { stringResource(R.string.unknown_artist) }
+                Text("${stringResource(R.string.sort_artist)}: $artist")
+                Text("${stringResource(R.string.album)}: ${song.album}")
+                Text("${stringResource(R.string.sort_duration)}: ${formatDuration(song.durationMs)}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TitleBar(sort: SortOrder, onSort: (SortOrder) -> Unit, onSearch: () -> Unit, onAbout: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 20.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.tracks),
+            fontSize = 36.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onSearch) {
+            Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search))
+        }
+        Box {
+            IconButton(onClick = { menu = true }) {
+                Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more_options))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                Text(
+                    stringResource(R.string.sort_by),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+                SortOrder.entries.forEach { order ->
+                    val label = when (order) {
+                        SortOrder.TITLE -> R.string.sort_title
+                        SortOrder.ARTIST -> R.string.sort_artist
+                        SortOrder.DATE_ADDED -> R.string.sort_date
+                        SortOrder.DURATION -> R.string.sort_duration
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(label)) },
+                        trailingIcon = if (order == sort) {
+                            { Icon(painterResource(R.drawable.ic_check), null) }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            menu = false
+                            onSort(order)
+                        },
+                    )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.about)) },
+                    onClick = {
+                        menu = false
+                        onAbout()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val color = MaterialTheme.colorScheme.onBackground
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onClose) {
+            Icon(painterResource(R.drawable.ic_back), stringResource(R.string.close_search))
+        }
+        Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            if (query.isEmpty()) {
+                Text(stringResource(R.string.search_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQuery,
+                singleLine = true,
+                textStyle = TextStyle(color = color, fontSize = 16.sp),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        }
+        if (query.isNotEmpty()) {
+            IconButton(onClick = { onQuery("") }) {
+                Icon(painterResource(R.drawable.ic_close), stringResource(R.string.clear_search))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongList(viewModel: LibraryViewModel, onDetails: (Song) -> Unit) {
+    val songs = viewModel.songs
+    // Includes the keyboard, so the last results can scroll above it.
+    val bottom = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues()
+    when {
+        viewModel.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        songs.isEmpty() -> Box(Modifier.fillMaxSize().padding(bottom), Alignment.Center) {
+            Text(
+                stringResource(if (viewModel.query.isBlank()) R.string.no_songs else R.string.no_results),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        else -> LazyColumn(
+            state = viewModel.listState,
+            contentPadding = bottom,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(songs, key = { it.id }, contentType = { "song" }) { song ->
+                SongRow(song, viewModel.artwork, onDetails)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongRow(song: Song, artwork: ArtworkLoader, onDetails: (Song) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column {
+        Row(
+            Modifier.fillMaxWidth().height(76.dp).padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Cover(song, artwork)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(song.title, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    song.artist.ifBlank { stringResource(R.string.unknown_artist) },
+                    color = muted,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                formatDuration(song.durationMs),
+                color = muted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more_options), tint = muted)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.details)) },
+                        onClick = {
+                            menu = false
+                            onDetails(song)
+                        },
+                    )
+                }
+            }
+        }
+        HorizontalDivider(Modifier.padding(start = 84.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+@Composable
+private fun Cover(song: Song, artwork: ArtworkLoader) {
+    val bitmap by produceState(artwork.cached(song)?.asImageBitmap(), song) {
+        value = (artwork.cached(song) ?: artwork.load(song))?.asImageBitmap()
+    }
+    Box(
+        Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        Alignment.Center,
+    ) {
+        val image = bitmap
+        if (image == null) {
+            Icon(painterResource(R.drawable.ic_note), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+@Composable
+private fun InfoDialog(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
+        title = { Text(title) },
+        text = content,
+    )
+}
+
+private fun formatDuration(milliseconds: Long): String {
+    val total = milliseconds / 1000
+    val hours = total / 3600
+    val minutes = total / 60 % 60
+    val seconds = total % 60
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
+}

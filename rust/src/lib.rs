@@ -1,0 +1,243 @@
+//! Song library index: search and sort. One call per operation from Kotlin.
+
+mod normalize;
+
+use std::sync::{Arc, PoisonError, RwLock};
+
+use normalize::{normalize, sort_key};
+
+uniffi::setup_scaffolding!();
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Song {
+    pub id: i64,
+    pub title: String,
+    /// Empty when the file has no artist tag.
+    pub artist: String,
+    pub album: String,
+    pub duration_ms: i64,
+    /// Seconds since the Unix epoch.
+    pub date_added: i64,
+    pub content_uri: String,
+    pub album_art_uri: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SortOrder {
+    /// A to Z.
+    Title,
+    /// A to Z, songs without an artist last.
+    Artist,
+    /// Newest first.
+    DateAdded,
+    /// Shortest first.
+    Duration,
+}
+
+struct Entry {
+    song: Song,
+    title: String,
+    artist: String,
+    album: String,
+}
+
+/// Indices into `entries`, one list per sort order, computed once per library.
+#[derive(Default)]
+struct Index {
+    entries: Vec<Entry>,
+    by_title: Vec<usize>,
+    by_artist: Vec<usize>,
+    by_date: Vec<usize>,
+    by_duration: Vec<usize>,
+}
+
+impl Index {
+    fn build(songs: Vec<Song>) -> Self {
+        let entries: Vec<Entry> = songs
+            .into_iter()
+            .map(|song| Entry {
+                title: normalize(&song.title),
+                artist: normalize(&song.artist),
+                album: normalize(&song.album),
+                song,
+            })
+            .collect();
+
+        let titles: Vec<String> = entries.iter().map(|e| sort_key(&e.title)).collect();
+        let artists: Vec<String> = entries.iter().map(|e| sort_key(&e.artist)).collect();
+        let tie = |a: usize, b: usize| {
+            titles[a]
+                .cmp(&titles[b])
+                .then(entries[a].song.id.cmp(&entries[b].song.id))
+        };
+
+        let mut by_title: Vec<usize> = (0..entries.len()).collect();
+        by_title.sort_unstable_by(|&a, &b| tie(a, b));
+
+        let mut by_artist = by_title.clone();
+        by_artist.sort_unstable_by(|&a, &b| {
+            (artists[a].is_empty(), &artists[a])
+                .cmp(&(artists[b].is_empty(), &artists[b]))
+                .then_with(|| tie(a, b))
+        });
+
+        let mut by_date = by_title.clone();
+        by_date.sort_unstable_by(|&a, &b| {
+            entries[b]
+                .song
+                .date_added
+                .cmp(&entries[a].song.date_added)
+                .then_with(|| tie(a, b))
+        });
+
+        let mut by_duration = by_title.clone();
+        by_duration.sort_unstable_by(|&a, &b| {
+            entries[a]
+                .song
+                .duration_ms
+                .cmp(&entries[b].song.duration_ms)
+                .then_with(|| tie(a, b))
+        });
+
+        Self {
+            entries,
+            by_title,
+            by_artist,
+            by_date,
+            by_duration,
+        }
+    }
+
+    fn query(&self, text: &str, sort: SortOrder) -> Vec<i64> {
+        let needle = normalize(text);
+        let order = match sort {
+            SortOrder::Title => &self.by_title,
+            SortOrder::Artist => &self.by_artist,
+            SortOrder::DateAdded => &self.by_date,
+            SortOrder::Duration => &self.by_duration,
+        };
+        order
+            .iter()
+            .map(|&i| &self.entries[i])
+            .filter(|e| {
+                needle.is_empty()
+                    || e.title.contains(&needle)
+                    || e.artist.contains(&needle)
+                    || e.album.contains(&needle)
+            })
+            .map(|e| e.song.id)
+            .collect()
+    }
+}
+
+#[derive(Default, uniffi::Object)]
+pub struct SongLibrary {
+    index: RwLock<Index>,
+}
+
+#[uniffi::export]
+impl SongLibrary {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Replaces the whole library.
+    pub fn set_songs(&self, songs: Vec<Song>) {
+        let index = Index::build(songs);
+        *self.index.write().unwrap_or_else(PoisonError::into_inner) = index;
+    }
+
+    /// Ids of songs whose title, artist or album contains `text`, in `sort` order.
+    /// An empty `text` returns every song.
+    pub fn query(&self, text: String, sort: SortOrder) -> Vec<i64> {
+        self.index
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .query(&text, sort)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(id: i64, title: &str, artist: &str, album: &str, duration: i64, added: i64) -> Song {
+        Song {
+            id,
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            duration_ms: duration,
+            date_added: added,
+            content_uri: String::new(),
+            album_art_uri: String::new(),
+        }
+    }
+
+    fn library() -> Arc<SongLibrary> {
+        let library = SongLibrary::new();
+        library.set_songs(vec![
+            song(1, "banana", "Zed", "Fruit", 300, 10),
+            song(2, "Apple", "", "Fruit", 100, 30),
+            song(3, "cherry", "amy", "Red", 200, 20),
+            song(4, "دلتنگی", "علی کریمی", "می\u{200C}خانه", 400, 5),
+        ]);
+        library
+    }
+
+    fn all(sort: SortOrder) -> Vec<i64> {
+        library().query(String::new(), sort)
+    }
+
+    fn search(text: &str) -> Vec<i64> {
+        library().query(text.into(), SortOrder::Title)
+    }
+
+    #[test]
+    fn sorts_by_title_ignoring_case() {
+        assert_eq!(all(SortOrder::Title), [2, 1, 3, 4]);
+    }
+
+    #[test]
+    fn sorts_by_artist_with_unknown_last() {
+        assert_eq!(all(SortOrder::Artist), [3, 1, 4, 2]);
+    }
+
+    #[test]
+    fn sorts_by_date_newest_first() {
+        assert_eq!(all(SortOrder::DateAdded), [2, 3, 1, 4]);
+    }
+
+    #[test]
+    fn sorts_by_duration_shortest_first() {
+        assert_eq!(all(SortOrder::Duration), [2, 3, 1, 4]);
+    }
+
+    #[test]
+    fn searches_title_artist_and_album() {
+        assert_eq!(search("BAN"), [1]);
+        assert_eq!(search("amy"), [3]);
+        assert_eq!(search("fruit"), [2, 1]);
+    }
+
+    #[test]
+    fn searches_with_persian_variants() {
+        assert_eq!(search("علي كريمي"), [4]);
+        assert_eq!(search("میخانه"), [4]);
+        assert_eq!(search("دِلتنگي"), [4]);
+    }
+
+    #[test]
+    fn search_without_match_is_empty() {
+        assert!(search("nothing here").is_empty());
+        assert!(SongLibrary::new().query(String::new(), SortOrder::Title).is_empty());
+    }
+
+    #[test]
+    fn replaces_the_library() {
+        let library = library();
+        library.set_songs(vec![song(9, "only", "", "", 1, 1)]);
+        assert_eq!(library.query(String::new(), SortOrder::Title), [9]);
+    }
+}

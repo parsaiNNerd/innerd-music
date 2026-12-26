@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Beamed notes -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M47,31 L67,27 L67,44 L64,44 L64,34 L50,37 L50,48 L47,48 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M45,44 a5,4 0,1 0,0.1 0 Z M62,40 a5,4 0,1 0,0.1 0 Z" />
+    <!-- i N N -->
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="4"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M36,62 V75 M43,75 V62 L53,75 V62 M61,75 V62 L71,75 V62" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M36,53.5 a2.5,2.5 0,1 0,0.1 0 Z" />
+</vector>
