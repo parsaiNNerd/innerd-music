@@ -16,6 +16,8 @@ import androidx.lifecycle.viewModelScope
 import io.github.parsainnerd.musicplayer.core.Song
 import io.github.parsainnerd.musicplayer.core.SongLibrary
 import io.github.parsainnerd.musicplayer.core.SortOrder
+import io.github.parsainnerd.musicplayer.playback.PlayerConnection
+import io.github.parsainnerd.musicplayer.playback.toMediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,7 +29,9 @@ import kotlinx.coroutines.withContext
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("library", Context.MODE_PRIVATE)
     private val library by lazy { SongLibrary() }
-    private var songsById = emptyMap<Long, Song>()
+    // Observable, so the mini-player finds its cover once the library has loaded.
+    private var songsById by mutableStateOf(emptyMap<Long, Song>())
+    private var playJob: Job? = null
     private var indexed = false
     private var started = false
     private var loadJob: Job? = null
@@ -36,6 +40,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var shownFor: Pair<String, SortOrder>? = null
 
     val artwork = ArtworkLoader(application)
+    val player = PlayerConnection(application)
     val listState = LazyListState()
 
     var songs by mutableStateOf<List<Song>>(emptyList())
@@ -78,6 +83,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         preferences.edit().putString("sort", order.name).apply()
         refresh()
     }
+
+    /** Plays [song] with the list as shown (search and sort order) as the queue. */
+    fun play(song: Song) {
+        val shown = songs
+        val unknown = getApplication<Application>().getString(R.string.unknown_artist)
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
+            val (items, index) = withContext(Dispatchers.Default) {
+                shown.map { it.toMediaItem(unknown) } to shown.indexOfFirst { it.id == song.id }
+            }
+            if (index >= 0) player.play(items, index)
+        }
+    }
+
+    fun songFor(mediaId: String): Song? = mediaId.toLongOrNull()?.let(songsById::get)
 
     private fun reload() {
         val previous = loadJob
@@ -129,6 +149,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        player.disconnect()
         getApplication<Application>().contentResolver.unregisterContentObserver(observer)
     }
 }

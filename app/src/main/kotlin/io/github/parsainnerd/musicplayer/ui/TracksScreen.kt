@@ -3,9 +3,11 @@ package io.github.parsainnerd.musicplayer.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -48,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -56,6 +60,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.parsainnerd.musicplayer.ArtworkLoader
@@ -71,6 +76,9 @@ fun TracksScreen(viewModel: LibraryViewModel) {
     var searching by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var details by remember { mutableStateOf<Song?>(null) }
+    var showQueue by rememberSaveable { mutableStateOf(false) }
+    // Changes only when a song is first loaded or the queue is cleared.
+    val hasSong by remember { derivedStateOf { viewModel.player.nowPlaying != null } }
     val closeSearch = {
         searching = false
         viewModel.search("")
@@ -91,13 +99,24 @@ fun TracksScreen(viewModel: LibraryViewModel) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
-                SongList(viewModel, onDetails = { details = it })
+                SongList(viewModel, miniPlayerShown = hasSong, onDetails = { details = it })
+            }
+            // Below the list, not over it, so the last rows stay reachable.
+            if (hasSong) {
+                MiniPlayer(
+                    viewModel,
+                    onQueue = { showQueue = true },
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+                )
             }
         }
     }
 
+    if (showQueue && hasSong) {
+        QueueSheet(viewModel.player, onDismiss = { showQueue = false })
+    }
     if (showAbout) {
         InfoDialog(stringResource(R.string.app_name), { showAbout = false }) {
             Text(stringResource(R.string.version, BuildConfig.VERSION_NAME))
@@ -208,10 +227,12 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> U
 }
 
 @Composable
-private fun SongList(viewModel: LibraryViewModel, onDetails: (Song) -> Unit) {
+private fun SongList(viewModel: LibraryViewModel, miniPlayerShown: Boolean, onDetails: (Song) -> Unit) {
     val songs = viewModel.songs
     // Includes the keyboard, so the last results can scroll above it.
-    val bottom = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues()
+    // With the mini-player shown, it takes this space instead.
+    val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues()
+    val bottom = if (miniPlayerShown) PaddingValues() else insets
     when {
         viewModel.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
         songs.isEmpty() -> Box(Modifier.fillMaxSize().padding(bottom), Alignment.Center) {
@@ -226,22 +247,22 @@ private fun SongList(viewModel: LibraryViewModel, onDetails: (Song) -> Unit) {
             modifier = Modifier.fillMaxSize(),
         ) {
             items(songs, key = { it.id }, contentType = { "song" }) { song ->
-                SongRow(song, viewModel.artwork, onDetails)
+                SongRow(song, viewModel.artwork, viewModel::play, onDetails)
             }
         }
     }
 }
 
 @Composable
-private fun SongRow(song: Song, artwork: ArtworkLoader, onDetails: (Song) -> Unit) {
+private fun SongRow(song: Song, artwork: ArtworkLoader, onPlay: (Song) -> Unit, onDetails: (Song) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
         Row(
-            Modifier.fillMaxWidth().height(76.dp).padding(start = 16.dp, end = 4.dp),
+            Modifier.fillMaxWidth().clickable { onPlay(song) }.height(76.dp).padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(song, artwork)
+            Cover(song, artwork, 52.dp, RoundedCornerShape(14.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(song.title, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -279,12 +300,12 @@ private fun SongRow(song: Song, artwork: ArtworkLoader, onDetails: (Song) -> Uni
 }
 
 @Composable
-private fun Cover(song: Song, artwork: ArtworkLoader) {
-    val bitmap by produceState(artwork.cached(song)?.asImageBitmap(), song) {
-        value = (artwork.cached(song) ?: artwork.load(song))?.asImageBitmap()
+internal fun Cover(song: Song?, artwork: ArtworkLoader, size: Dp, shape: Shape) {
+    val bitmap by produceState(song?.let(artwork::cached)?.asImageBitmap(), song) {
+        value = song?.let { artwork.cached(it) ?: artwork.load(it) }?.asImageBitmap()
     }
     Box(
-        Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        Modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
         Alignment.Center,
     ) {
         val image = bitmap

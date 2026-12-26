@@ -26,4 +26,9 @@
     <string name="unknown_artist">Unknown</string>
     <string name="no_songs">No songs found</string>
     <string name="no_results">No search results</string>
+    <string name="previous">Previous</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="queue">Queue</string>
 </resources>

@@ -47,7 +47,21 @@ class MainActivity : ComponentActivity() {
             MusicTheme {
                 when {
                     granted -> {
-                        LaunchedEffect(Unit) { viewModel.start() }
+                        val notifications = rememberLauncherForActivityResult(
+                            ActivityResultContracts.RequestPermission(),
+                        ) {} // Playback works either way.
+                        LaunchedEffect(Unit) {
+                            viewModel.start()
+                            viewModel.player.connect()
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                !preferences.getBoolean("notifications_asked", false) &&
+                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                preferences.edit().putBoolean("notifications_asked", true).apply()
+                                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
                         TracksScreen(viewModel)
                     }
                     asked -> DeniedScreen(
@@ -58,6 +72,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (hasPermission()) viewModel.player.connect()
+    }
+
+    override fun onStop() {
+        // No player updates while nothing is visible; the service keeps playing.
+        viewModel.player.disconnect()
+        super.onStop()
     }
 
     override fun onResume() {

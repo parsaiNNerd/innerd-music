@@ -151,32 +151,47 @@ iNNerd Files (innerd-files), following all the same rules.
 
 ## Current status
 
-- Date: 2026-12-26. **Step 1 of 3 (basic first version) is written; the APK
-  has NOT been built yet.** Next: push and let CI build it, fix any errors,
-  test on the Xiaomi 14T. Then **step 2: playback** (Media3, mini-player).
-  Step 3 is the rest of the first version.
+- Date: 2026-12-26. **Steps 1 and 2 of 3 (basic first version) are written;
+  the APK has NOT been built yet.** Next: push and let CI build it, fix any
+  errors, test on the Xiaomi 14T. Then **step 3: now-playing screen** (seek
+  bar, shuffle, repeat).
 
-### Built in step 1
-Welcome page before the permission prompt; denied screen (Ask again / Open
-settings); song list from MediaStore (first 200 rows shown early); cover
-thumbnails with memory + 20 MB disk cache; Rust search and sort (sort is
-remembered); empty states; About with version; light/dark; adaptive icon
-with monochrome layer; row overflow menu with one item, "Details".
-Tapping a song does nothing yet.
+### Built
+- Step 1: welcome and denied screens, song list from MediaStore, cached cover
+  thumbnails, Rust search and sort, empty states, About, light/dark, icon.
+- Step 2: `playback/PlaybackService` (ExoPlayer + MediaSessionService,
+  audio-only renderers, audio focus, pause on unplug, small local-file
+  buffers, next-track preload, skips an unplayable file), notification and
+  lock-screen controls with cover, notification permission on Android 13+
+  (asked once), tap a song to play the shown list as the queue, teal pill
+  mini-player, queue sheet with jump to song.
+- The controller connects only while the app is visible. There is no position
+  polling: nothing shows a position yet. Step 3 must add it only while the
+  now-playing screen is visible, outside the song list's recomposition.
+- Playback keeps going when the app is swiped away. If it is paused at that
+  moment, the service stops (Media3 default). The queue is not restored after
+  the service stops.
+- No extra R8 rules for Media3: its libraries include their own.
 
 ### Tested (on Linux, without the Android SDK)
-- `cargo test --locked`: 13 tests passed (rustc 1.97.1).
-- UniFFI Kotlin bindings generated from the host library, compiled with
-  kotlinc 2.5.0, and run on the JVM against the stripped release library with
-  20,000 songs: search, sort and load calls worked.
-- `MediaLibrary.kt` and `ArtworkLoader.kt` compile against an API 36
-  `android.jar`.
-- XML and workflow YAML parse.
+- `cargo test --locked`: 13 tests passed (Rust unchanged since step 1).
+- Step 1 bridge test: Kotlin to Rust on the JVM with 20,000 songs.
+- Playback package, `LibraryViewModel.kt`, `MediaLibrary.kt` and
+  `ArtworkLoader.kt` type-check against Media3 1.11.2 sources and an API 36
+  `android.jar`, with stand-ins for Compose state, lifecycle and `R`.
+- XML parses.
 
 ### NOT tested
-The Gradle build, cargo-ndk cross-compile, all Compose UI and ViewModel code
-(syntax check only), R8/shrinking, the baseline profile, and anything on a
-device or emulator.
+The Gradle build, cargo-ndk cross-compile, all Compose UI and `MainActivity`,
+R8/shrinking, baseline profile, and everything at run time on Android:
+playback, background, notification, lock screen, Bluetooth, headphone unplug,
+audio focus, gapless, very large queues.
+
+### Phone checklist for step 2
+Tap a song; screen off; swipe the app away while playing; notification and
+lock-screen buttons and cover; Bluetooth buttons; unplug headphones; take a
+call; deny notifications; queue jump; last list row above the mini-player;
+search with the keyboard open while playing.
 
 ### Versions (checked 2026-12-26)
 | Item | Version |
@@ -189,6 +204,7 @@ device or emulator.
 | lifecycle-viewmodel-ktx | 2.10.0 |
 | profileinstaller | 1.4.1 |
 | JNA | 5.19.1 |
+| Media3 (exoplayer, session) | 1.11.2 |
 | UniFFI (crate and bindgen) | 0.33.0 |
 | NDK | 30.0.16248370 (r30) |
 | cargo-ndk (CI installs latest) | 4.1.2 |
@@ -199,7 +215,7 @@ device or emulator.
 ### Why some versions are not the newest
 - Compose 1.12 and lifecycle 2.11 require compileSdk 37; SDK 36 is fixed, so
   Compose stays on 1.11 and lifecycle on 2.10. Revisit if Parsa approves 37.
-- AGP 9.6 and activity 1.14 are still pre-release.
+- AGP 9.6, activity 1.14 and Media3 1.12 are still pre-release.
 - `thiserror` is not used: no Rust call can fail yet. Add it with the first
   fallible call.
 
@@ -211,7 +227,8 @@ device or emulator.
   is stripped. A host C linker is therefore needed (on Windows, the MSVC
   build tools).
 - `app/src/main/baseline-prof.txt` is hand-written, not measured on a device.
-- The A-Z index from the UI style was not in the step 1 list and is not built.
+- The A-Z index from the UI style was not in the step 1 or 2 lists and is not
+  built.
 
 ## Changelog
 
@@ -220,3 +237,5 @@ device or emulator.
   this handoff file created by Lorax).
 - 2026-12-26: First step of the app: song list with covers, search, sorting,
   permission screens, light and dark themes. Playback is not included yet.
+- 2026-12-26: Music playback. Tap a song to play it, with background play,
+  notification and lock-screen controls, a mini-player and a queue list.
