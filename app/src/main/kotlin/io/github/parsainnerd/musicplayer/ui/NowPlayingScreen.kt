@@ -5,7 +5,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,8 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ import androidx.media3.common.Player
 import io.github.parsainnerd.musicplayer.CoverArt
 import io.github.parsainnerd.musicplayer.LibraryViewModel
 import io.github.parsainnerd.musicplayer.R
+import io.github.parsainnerd.musicplayer.core.Song
 import io.github.parsainnerd.musicplayer.playback.NowPlaying
 import io.github.parsainnerd.musicplayer.playback.PlayerConnection
 
@@ -68,8 +70,11 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
         value = song?.let { viewModel.artwork.loadLarge(it) }
     }
     BackHandler(onBack = onClose)
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    // Registered after the close handler, so Back leaves the lyrics first.
+    BackHandler(enabled = showLyrics) { showLyrics = false }
 
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val background = MaterialTheme.colorScheme.background
     val cover = art?.let { Color(it.color) } ?: MaterialTheme.colorScheme.surfaceVariant
     // Pulled toward the theme, so the text stays readable over any cover.
@@ -84,7 +89,9 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { translationY = dragged }
-            .pointerInput(Unit) {
+            .pointerInput(showLyrics) {
+                // Dragging scrolls the lyrics, so it does not close the player there.
+                if (showLyrics) return@pointerInput
                 detectVerticalDragGestures(
                     onDragEnd = { if (dragged > size.height * 0.18f) onClose() else dragged = 0f },
                     onDragCancel = { dragged = 0f },
@@ -96,20 +103,29 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                 .background(Brush.verticalGradient(listOf(top, middle, background)))
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            IconButton(onClick = onClose, modifier = Modifier.padding(8.dp)) {
-                Icon(painterResource(R.drawable.ic_chevron_down), stringResource(R.string.close_player))
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                if (maxWidth > maxHeight) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        LargeCover(art, Modifier.weight(1f).padding(16.dp))
-                        Column(Modifier.weight(1f)) { Details(player, playing) }
+            if (showLyrics) {
+                LyricsView(viewModel, song, playing, onClose = { showLyrics = false })
+            } else {
+                Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    IconButton(onClick = onClose) {
+                        Icon(painterResource(R.drawable.ic_chevron_down), stringResource(R.string.close_player))
                     }
-                } else {
-                    Column {
-                        LargeCover(art, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp))
-                        Details(player, playing)
-                        Spacer(Modifier.height(24.dp))
+                    IconButton(onClick = { showLyrics = true }) {
+                        Icon(painterResource(R.drawable.ic_lyrics), stringResource(R.string.lyrics))
+                    }
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                    if (maxWidth > maxHeight) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LargeCover(art, Modifier.weight(1f).padding(16.dp))
+                            Column(Modifier.weight(1f)) { Details(viewModel, song, playing) }
+                        }
+                    } else {
+                        Column {
+                            LargeCover(art, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp))
+                            Details(viewModel, song, playing)
+                            Spacer(Modifier.height(24.dp))
+                        }
                     }
                 }
             }
@@ -143,7 +159,34 @@ private fun LargeCover(art: CoverArt?, modifier: Modifier) {
 }
 
 @Composable
-private fun Details(player: PlayerConnection, playing: NowPlaying) {
+private fun Details(viewModel: LibraryViewModel, song: Song?, playing: NowPlaying) {
+    val player = viewModel.player
+    Box(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
+        // Padded on both sides, so the text stays centred beside the heart.
+        Column(Modifier.fillMaxWidth().padding(horizontal = 36.dp)) { TitleAndArtist(playing) }
+        // A song no longer in the library cannot be saved.
+        if (song != null) {
+            val favorite = song.id in viewModel.favoriteIds
+            IconButton(
+                onClick = { viewModel.setFavorite(song, !favorite) },
+                modifier = Modifier.padding(end = 12.dp),
+            ) {
+                Icon(
+                    painterResource(if (favorite) R.drawable.ic_heart else R.drawable.ic_heart_outline),
+                    stringResource(if (favorite) R.string.remove_favorite else R.string.add_favorite),
+                    tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    SeekBar(player, playing)
+    Spacer(Modifier.height(8.dp))
+    Controls(player, playing)
+}
+
+@Composable
+private fun TitleAndArtist(playing: NowPlaying) {
     Text(
         playing.title,
         fontSize = 22.sp,
@@ -162,14 +205,10 @@ private fun Details(player: PlayerConnection, playing: NowPlaying) {
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 4.dp),
     )
-    Spacer(Modifier.height(8.dp))
-    SeekBar(player, playing)
-    Spacer(Modifier.height(8.dp))
-    Controls(player, playing)
 }
 
 @Composable
-private fun Controls(player: PlayerConnection, playing: NowPlaying) {
+internal fun Controls(player: PlayerConnection, playing: NowPlaying) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.parsainnerd.musicplayer.FAVORITES_ID
 import io.github.parsainnerd.musicplayer.LibraryTab
 import io.github.parsainnerd.musicplayer.LibraryViewModel
 import io.github.parsainnerd.musicplayer.OpenGroup
@@ -54,6 +55,7 @@ internal fun TabRow(selected: LibraryTab, onSelect: (LibraryTab) -> Unit) {
                 LibraryTab.TRACKS -> R.string.tracks
                 LibraryTab.ARTISTS -> R.string.artists
                 LibraryTab.FOLDERS -> R.string.folders
+                LibraryTab.PLAYLISTS -> R.string.playlists
             }
             Column(
                 Modifier
@@ -65,7 +67,8 @@ internal fun TabRow(selected: LibraryTab, onSelect: (LibraryTab) -> Unit) {
             ) {
                 Text(
                     stringResource(label),
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
+                    maxLines = 1,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                     color = if (active) {
                         MaterialTheme.colorScheme.onBackground
@@ -92,6 +95,7 @@ internal fun GroupBar(group: OpenGroup, onBack: () -> Unit) {
     val title = when (group) {
         is OpenGroup.Artist -> group.name.ifEmpty { stringResource(R.string.unknown_artist) }
         is OpenGroup.Folder -> group.name
+        is OpenGroup.Playlist -> group.name.ifEmpty { stringResource(R.string.favorites) }
     }
     Row(
         Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 20.dp, bottom = 12.dp),
@@ -118,9 +122,16 @@ internal fun GroupSongList(viewModel: LibraryViewModel, bottom: PaddingValues, o
         Loading()
         return
     }
+    val playlist = viewModel.openGroup as? OpenGroup.Playlist
+    if (songs.isEmpty()) {
+        Empty(R.string.no_songs_here, bottom)
+        return
+    }
+    // Favorites has its own menu entry for removing.
+    val removeFrom = playlist?.id?.takeIf { it != FAVORITES_ID }
     LazyColumn(state = viewModel.groupListState, contentPadding = bottom, modifier = Modifier.fillMaxSize()) {
         items(songs, key = { it.id }, contentType = { "song" }) { song ->
-            SongRow(song, viewModel.artwork, viewModel::playFromGroup, onDetails)
+            SongRow(song, viewModel, viewModel::playFromGroup, onDetails, removeFrom)
         }
     }
 }
@@ -181,7 +192,14 @@ internal fun FolderList(viewModel: LibraryViewModel, bottom: PaddingValues, onOp
 }
 
 @Composable
-private fun GroupRow(name: String, count: Int, path: String?, onClick: () -> Unit, image: @Composable () -> Unit) {
+internal fun GroupRow(
+    name: String,
+    count: Int,
+    path: String?,
+    onClick: () -> Unit,
+    trailing: @Composable () -> Unit = {},
+    image: @Composable () -> Unit,
+) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
         Row(
@@ -201,6 +219,7 @@ private fun GroupRow(name: String, count: Int, path: String?, onClick: () -> Uni
                     Text(path, color = muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            trailing()
         }
         HorizontalDivider(Modifier.padding(start = 84.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
     }
@@ -211,12 +230,12 @@ private fun songCount(count: Int) =
     if (count == 1) stringResource(R.string.one_song) else stringResource(R.string.song_count, count)
 
 @Composable
-private fun Loading() {
+internal fun Loading() {
     Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
 }
 
 @Composable
-private fun Empty(message: Int, bottom: PaddingValues) {
+internal fun Empty(message: Int, bottom: PaddingValues) {
     Box(Modifier.fillMaxSize().padding(bottom), Alignment.Center) {
         Text(stringResource(message), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

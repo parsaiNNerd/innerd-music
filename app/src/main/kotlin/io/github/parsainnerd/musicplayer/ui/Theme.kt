@@ -1,10 +1,11 @@
 package io.github.parsainnerd.musicplayer.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 private val Dark = darkColorScheme(
@@ -35,7 +36,12 @@ private val Light = lightColorScheme(
     outlineVariant = Color(0xFFE6E6EA),
 )
 
+/** The theme the app shows, which the setting can make differ from the phone's. */
+val LocalDarkTheme = staticCompositionLocalOf { false }
+
 @Composable
-fun MusicTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+fun MusicTheme(dark: Boolean, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalDarkTheme provides dark) {
+        MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
+    }
 }

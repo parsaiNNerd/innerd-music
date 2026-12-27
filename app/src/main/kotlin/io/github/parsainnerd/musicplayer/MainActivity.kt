@@ -1,18 +1,23 @@
 package io.github.parsainnerd.musicplayer
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +26,10 @@ import io.github.parsainnerd.musicplayer.ui.DeniedScreen
 import io.github.parsainnerd.musicplayer.ui.MusicTheme
 import io.github.parsainnerd.musicplayer.ui.TracksScreen
 import io.github.parsainnerd.musicplayer.ui.WelcomeScreen
+
+// The same bar backgrounds androidx.activity uses by default.
+private val lightScrim = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+private val darkScrim = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
 
 private val audioPermission =
     if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
@@ -44,7 +53,19 @@ class MainActivity : ComponentActivity() {
                 asked = true
                 granted = allowed
             }
-            MusicTheme {
+            val theme = viewModel.theme
+            val dark = isDark(theme, isSystemInDarkTheme())
+            // Status and navigation bar icons follow the app's theme, not the phone's.
+            DisposableEffect(dark) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+                    navigationBarStyle = SystemBarStyle.auto(lightScrim, darkScrim) { dark },
+                )
+                onDispose {}
+            }
+            // Android 12+ also uses it for the window shown while the app starts.
+            LaunchedEffect(theme) { applyNightMode(theme) }
+            MusicTheme(dark) {
                 when {
                     granted -> {
                         val notifications = rememberLauncherForActivityResult(
@@ -89,6 +110,17 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // The permission may have been changed in Settings.
         granted = hasPermission()
+    }
+
+    private fun applyNightMode(theme: AppTheme) {
+        if (Build.VERSION.SDK_INT < 31) return
+        getSystemService(UiModeManager::class.java).setApplicationNightMode(
+            when (theme) {
+                AppTheme.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+                AppTheme.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                AppTheme.DARK -> UiModeManager.MODE_NIGHT_YES
+            },
+        )
     }
 
     private fun hasPermission() =

@@ -48,10 +48,10 @@ iNNerd Files (innerd-files), following all the same rules.
 
 ## Parsa's chosen feature list and order (after the first version)
 
-1. Tabs (Tracks | Artists | Folders), Artists and Folders: written, not built.
-2. Favorites + playlists.
-3. Lyrics: embedded lyrics only for now.
-4. Settings page.
+1. Tabs (Tracks | Artists | Folders), Artists and Folders: done in code.
+2. Favorites + playlists: done in code.
+3. Lyrics: embedded lyrics only for now: done in code.
+4. Settings page: done in code.
 
 These replace the "later, only if Parsa asks" note above for these features.
 Albums, equalizer and sleep timer are not on the list.
@@ -161,11 +161,11 @@ Albums, equalizer and sleep timer are not on the list.
 
 ## Current status
 
-- Date: 2026-12-27. Step 1 of 4 (tabs, Artists, Folders) is code complete on
-  top of the first version (v0.1.3). **This step's APK has NOT been built**, so
-  it is not verified on Android.
-- Next step: **favorites + playlists**. Before that: push, let CI build, fix any
-  compile errors, and test on the Xiaomi 14T with the checklist below.
+- Date: 2026-12-27. All 4 steps (tabs, favorites and playlists, embedded
+  lyrics, settings) are code complete on top of v0.1.3. **No APK with these
+  steps has been built by an AI**, so they are not verified on Android.
+- Next step: **Parsa decides**. Before new features: push, let CI build, fix
+  any compile errors, and test on the Xiaomi 14T with the checklist below.
 
 ### Built
 - First version: welcome and denied screens, song list from MediaStore, cached
@@ -185,7 +185,57 @@ Albums, equalizer and sleep timer are not on the list.
   Android 9 and older derive the same from the `DATA` file path. Only the
   folder that directly holds a song is listed (no tree). The path is shown when
   two folders share a name.
+- Playlists tab (fourth): Favorites pinned first, then "New playlist", then
+  playlists A to Z with rename and delete (with confirm). Search by name.
+  A playlist plays in the order songs were added; no reordering yet.
+- Hearts: now-playing screen and every song row menu; "Add to playlist" picker
+  in every song row menu; "Remove from playlist" inside a playlist.
+- Rust `store.rs` + `collections.rs`: favorites and playlists in one text file,
+  `noBackupFilesDir/collections.txt` (survives updates; deliberately not in
+  cloud backup, so uninstalling or clearing data removes it). Written through a
+  temporary file; a damaged file is copied to `collections.bak`.
+- Saved songs are matched by folder + file name (checked against title or
+  duration), else by title + artist + duration (moved or renamed files).
+  MediaStore ids only break ties. Entries without a song are hidden and kept,
+  so they return with the SD card. A file both renamed and retagged is lost.
+- `Song` gained `file_name` (MediaStore `DISPLAY_NAME`).
 - No new dependencies.
+
+### Embedded lyrics
+- Lyrics button at the top right of now-playing. The view (`ui/LyricsView.kt`)
+  keeps the seek bar and controls; chevron or Back returns. Swipe-down to close
+  the player is off while it is open.
+- `LyricsLoader.kt` opens the file and passes the descriptor to Rust
+  (`read_lyrics`), which reads only the tag areas: one bridge call per song, no
+  whole-file copy. This is why the byte reading happens in Rust although Parsa's
+  step prompt put it on the Kotlin side. Only the last song's lyrics are cached.
+- Read: ID3v2.2-2.4 USLT, SYLT, TXXX (also inside WAV/AIFF), FLAC and Ogg
+  Vorbis/Opus comments, MP4 `©lyr` and freeform LYRICS, APEv2. LRC timestamps
+  in any text are synced. Synced wins over plain.
+- Not read: WMA, Matroska, Lyrics3, separate `.lrc` files, compressed or
+  encrypted ID3 frames, SYLT timed in MPEG frames (shown as plain). Old tags in
+  Windows-1256 (some Persian MP3s) show garbled.
+- Synced highlight uses the seek bar's position reads (the only position
+  reader), which now also wakes at the next line while lyrics are open.
+- Persian lines are laid out right to left; text is not altered beyond removing
+  control characters and outer spaces.
+- No new dependencies.
+
+### Settings
+- Overflow menu, "Settings" (`ui/SettingsScreen.kt`). It replaces the About
+  menu entry; About is now a section of the page.
+- Theme System/Light/Dark (default System), applied at once, including status
+  and navigation bar icons. Android 12+ also gets
+  `setApplicationNightMode`, so the starting window matches; it recreates the
+  activity on a change. On Android 11 and older the starting window follows the
+  phone for a moment.
+- Default sort: the list starts with it on each launch, and choosing it sorts
+  the list at once. A sort chosen from the list now lasts only until the app
+  closes (before, it was remembered). The sort saved by earlier versions
+  becomes the default.
+- Storage: SharedPreferences (`Settings.kt`, file "settings"). The app already
+  uses it, it needs no dependency (DataStore would add one plus coroutine
+  plumbing), and reading two small values does not delay startup.
 
 ### Audio focus (checked in the Media3 1.11.2 source, not on a phone)
 - Media3 resumes after a temporary loss only while "play when ready" is still
@@ -204,25 +254,31 @@ Albums, equalizer and sleep timer are not on the list.
 - No extra R8 rules for Media3: its libraries include their own.
 
 ### Tested (on Linux, without the Android SDK)
-- `cargo test --locked`: 20 tests passed (7 new for grouping and search).
-  `cargo clippy --all-targets -- -D warnings` clean.
-- `folderOf`/`folderOfFile` run on the JVM: 10 checks passed.
-- `Folder.kt`, `Groups.kt`, `MediaLibrary.kt` and `LibraryViewModel.kt`
-  type-check with Kotlin 2.5.0 against hand-written stand-ins for Android,
-  Compose state and the UniFFI classes.
-- UniFFI Kotlin bindings generate from the new Rust API.
-- All app Kotlin files have no syntax errors.
+- `cargo test --locked`: 45 tests passed (Rust unchanged in step 4).
+- `Settings.kt`, `LibraryViewModel.kt` and the other non-UI files type-check
+  with Kotlin 2.5.0 against hand-written stand-ins for Android, Compose state
+  and the UniFFI classes. `Settings` run on the JVM: 14 checks passed.
+- All app Kotlin files have no syntax errors; XML parses.
 
 ### NOT tested
-The Gradle build, cargo-ndk cross-compile, compile of all Compose UI (including
-`ui/GroupScreens.kt` and the `TracksScreen.kt` changes), the real MediaStore
-folder columns, R8, and everything at run time on Android.
+The Gradle build, cargo-ndk cross-compile, compile of all Compose UI and
+`MainActivity`, lyrics of real song files, R8, and everything at run time on
+Android.
 
 ### Phone checklist
-New: switch tabs while playing; restart and check the tab is kept; open an
-artist and a folder, play, check the queue; Back from a song list (also with a
-search active); search each tab, including Persian names; folders with the same
-name; SD card folders; "Unknown" artist; rotate inside a song list.
+Settings: each theme with the phone light and dark; status and navigation bar
+icons; restart in a forced theme; change theme while playing; default sort, then
+change sort in the list, restart; Back; rotate; landscape scrolling.
+Lyrics: a file with plain, synced (LRC and SYLT), Persian and no lyrics; MP3,
+FLAC, M4A, OGG; highlight follows play and seek; scroll by hand while synced;
+next song with the view open; Back; landscape; light and dark; screen off.
+Favorites and playlists: heart on now-playing and in row menus (both stay in
+step); picker; add the same song twice; create, rename, delete; remove a song;
+play from the middle of a playlist; restart the app and update over it; move
+and rename a file, then rescan; eject the SD card; rotate with a dialog open;
+four tab labels fit, also with large font.
+Tabs: switch while playing, tab kept after restart, artist and folder queues,
+Back, search per tab, Persian names, same-named folders, "Unknown" artist.
 Earlier: play, now-playing, seek, shuffle/repeat, rotate, light/dark, A-Z index,
 screen off, swipe away, notification/lock-screen/Bluetooth buttons, unplug
 headphones, calls, deny notifications, last row above the mini-player.
@@ -276,3 +332,9 @@ headphones, calls, deny notifications, last row above the mini-player.
   longer stays ready to restart after the notification is dismissed.
 - 2026-12-27: New Tracks, Artists and Folders tabs. Browse and search your music
   by artist or folder, and play just that artist's or folder's songs.
+- 2026-12-27: Favorites and playlists. Tap the heart or use a song's menu, make
+  your own playlists in the new Playlists tab, and play them.
+- 2026-12-27: Lyrics stored in your song files, opened from the now-playing
+  screen. Timed lyrics follow the music.
+- 2026-12-27: New Settings page: choose a light or dark theme and the default
+  sort order of your songs. About now lives there.

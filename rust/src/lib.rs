@@ -1,13 +1,20 @@
 //! Song library index: search, sort and grouping. One call per operation from Kotlin.
 
+mod collections;
 mod groups;
+mod lyrics;
 mod normalize;
+mod store;
 
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
 
+pub use collections::Playlist;
 use groups::Groups;
 pub use groups::{ArtistGroup, FolderGroup};
+pub use lyrics::{LyricLine, Lyrics, read_lyrics};
 use normalize::{normalize, sort_key};
+pub use store::AddResult;
+use store::{Lookup, Store};
 
 uniffi::setup_scaffolding!();
 
@@ -28,6 +35,8 @@ pub struct Song {
     /// Relative to the storage volume, prefixed by the volume id off the main storage.
     /// Identifies the folder; empty for the root of the main storage.
     pub folder_path: String,
+    /// With the folder, how a saved song is found again after a rescan.
+    pub file_name: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -58,9 +67,14 @@ struct Index {
     by_date: Vec<usize>,
     by_duration: Vec<usize>,
     groups: Groups,
+    lookup: Lookup,
 }
 
 impl Index {
+    fn song(&self, at: usize) -> &Song {
+        &self.entries[at].song
+    }
+
     fn build(songs: Vec<Song>) -> Self {
         let entries: Vec<Entry> = songs
             .into_iter()
@@ -114,7 +128,10 @@ impl Index {
                 .map(|&i| (&entries[i].song, entries[i].artist.as_str())),
         );
 
+        let lookup = Lookup::build(entries.iter().map(|e| &e.song));
+
         Self {
+            lookup,
             groups,
             entries,
             by_title,
@@ -149,6 +166,8 @@ impl Index {
 #[derive(Default, uniffi::Object)]
 pub struct SongLibrary {
     index: RwLock<Index>,
+    /// Locked after `index` when both are needed.
+    store: Mutex<Store>,
 }
 
 impl SongLibrary {
@@ -168,6 +187,11 @@ impl SongLibrary {
     pub fn set_songs(&self, songs: Vec<Song>) {
         let index = Index::build(songs);
         *self.index.write().unwrap_or_else(PoisonError::into_inner) = index;
+        let index = self.read();
+        self.store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .refresh(&index.lookup, |at| index.song(at));
     }
 
     /// Ids of songs whose title, artist or album contains `text`, in `sort` order.
@@ -214,6 +238,7 @@ mod tests {
             album_art_uri: String::new(),
             folder_name: "Music".into(),
             folder_path: "Music".into(),
+            file_name: format!("{id}.mp3"),
         }
     }
 

@@ -69,7 +69,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.parsainnerd.musicplayer.ArtworkLoader
-import io.github.parsainnerd.musicplayer.BuildConfig
 import io.github.parsainnerd.musicplayer.LibraryTab
 import io.github.parsainnerd.musicplayer.LibraryViewModel
 import io.github.parsainnerd.musicplayer.OpenGroup
@@ -81,7 +80,7 @@ import java.util.Locale
 @Composable
 fun TracksScreen(viewModel: LibraryViewModel) {
     var searching by rememberSaveable { mutableStateOf(false) }
-    var showAbout by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var details by remember { mutableStateOf<Song?>(null) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
@@ -98,7 +97,7 @@ fun TracksScreen(viewModel: LibraryViewModel) {
     BackHandler(enabled = group != null, onBack = viewModel::closeGroup)
 
     // Hidden from screen readers while the now-playing screen covers it.
-    val covered = if (showPlayer && hasSong) Modifier.clearAndSetSemantics {} else Modifier
+    val covered = if (showSettings || (showPlayer && hasSong)) Modifier.clearAndSetSemantics {} else Modifier
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize().then(covered)) {
         Column(
             Modifier.windowInsetsPadding(
@@ -113,7 +112,10 @@ fun TracksScreen(viewModel: LibraryViewModel) {
                 } else {
                     // Sorting applies to the Tracks list only.
                     val sort = viewModel.sort.takeIf { viewModel.tab == LibraryTab.TRACKS }
-                    TitleBar(sort, viewModel::sortBy, { searching = true }, { showAbout = true })
+                    TitleBar(sort, viewModel::sortBy, { searching = true }) {
+                        focusManager.clearFocus()
+                        showSettings = true
+                    }
                 }
                 TabRow(viewModel.tab) { selected ->
                     searching = false
@@ -139,7 +141,8 @@ fun TracksScreen(viewModel: LibraryViewModel) {
                     group != null -> GroupSongList(viewModel, bottom, onDetails)
                     viewModel.tab == LibraryTab.TRACKS -> SongList(viewModel, searching, bottom, onDetails)
                     viewModel.tab == LibraryTab.ARTISTS -> ArtistList(viewModel, bottom, open)
-                    else -> FolderList(viewModel, bottom, open)
+                    viewModel.tab == LibraryTab.FOLDERS -> FolderList(viewModel, bottom, open)
+                    else -> PlaylistList(viewModel, bottom, open)
                 }
             }
             // Below the list, not over it, so the last rows stay reachable.
@@ -166,14 +169,14 @@ fun TracksScreen(viewModel: LibraryViewModel) {
         NowPlayingScreen(viewModel, onClose = { showPlayer = false })
     }
 
+    if (showSettings) {
+        SettingsScreen(viewModel, onClose = { showSettings = false })
+    }
+
     if (showQueue && hasSong) {
         QueueSheet(viewModel.player, onDismiss = { showQueue = false })
     }
-    if (showAbout) {
-        InfoDialog(stringResource(R.string.app_name), { showAbout = false }) {
-            Text(stringResource(R.string.version, BuildConfig.VERSION_NAME))
-        }
-    }
+    PlaylistDialogs(viewModel)
     details?.let { song ->
         InfoDialog(song.title, { details = null }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -187,7 +190,7 @@ fun TracksScreen(viewModel: LibraryViewModel) {
 }
 
 @Composable
-private fun TitleBar(sort: SortOrder?, onSort: (SortOrder) -> Unit, onSearch: () -> Unit, onAbout: () -> Unit) {
+private fun TitleBar(sort: SortOrder?, onSort: (SortOrder) -> Unit, onSearch: () -> Unit, onSettings: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 20.dp, bottom = 4.dp),
@@ -215,14 +218,8 @@ private fun TitleBar(sort: SortOrder?, onSort: (SortOrder) -> Unit, onSearch: ()
                     )
                 }
                 if (sort != null) SortOrder.entries.forEach { order ->
-                    val label = when (order) {
-                        SortOrder.TITLE -> R.string.sort_title
-                        SortOrder.ARTIST -> R.string.sort_artist
-                        SortOrder.DATE_ADDED -> R.string.sort_date
-                        SortOrder.DURATION -> R.string.sort_duration
-                    }
                     DropdownMenuItem(
-                        text = { Text(stringResource(label)) },
+                        text = { Text(stringResource(sortLabel(order))) },
                         trailingIcon = if (order == sort) {
                             { Icon(painterResource(R.drawable.ic_check), null) }
                         } else {
@@ -236,15 +233,22 @@ private fun TitleBar(sort: SortOrder?, onSort: (SortOrder) -> Unit, onSearch: ()
                 }
                 if (sort != null) HorizontalDivider()
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.about)) },
+                    text = { Text(stringResource(R.string.settings)) },
                     onClick = {
                         menu = false
-                        onAbout()
+                        onSettings()
                     },
                 )
             }
         }
     }
+}
+
+internal fun sortLabel(order: SortOrder): Int = when (order) {
+    SortOrder.TITLE -> R.string.sort_title
+    SortOrder.ARTIST -> R.string.sort_artist
+    SortOrder.DATE_ADDED -> R.string.sort_date
+    SortOrder.DURATION -> R.string.sort_duration
 }
 
 @Composable
@@ -266,6 +270,7 @@ private fun SearchBar(query: String, tab: LibraryTab, onQuery: (String) -> Unit,
                     LibraryTab.TRACKS -> R.string.search_hint
                     LibraryTab.ARTISTS -> R.string.search_hint_artists
                     LibraryTab.FOLDERS -> R.string.search_hint_folders
+                    LibraryTab.PLAYLISTS -> R.string.search_hint_playlists
                 }
                 Text(stringResource(hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -310,7 +315,7 @@ private fun SongList(
                 modifier = Modifier.fillMaxSize().padding(end = if (indexed) INDEX_WIDTH else 0.dp),
             ) {
                 items(songs, key = { it.id }, contentType = { "song" }) { song ->
-                    SongRow(song, viewModel.artwork, viewModel::play, onDetails)
+                    SongRow(song, viewModel, viewModel::play, onDetails)
                 }
             }
             if (indexed) {
@@ -325,7 +330,14 @@ private fun SongList(
 }
 
 @Composable
-internal fun SongRow(song: Song, artwork: ArtworkLoader, onPlay: (Song) -> Unit, onDetails: (Song) -> Unit) {
+internal fun SongRow(
+    song: Song,
+    viewModel: LibraryViewModel,
+    onPlay: (Song) -> Unit,
+    onDetails: (Song) -> Unit,
+    /** The playlist this row is shown in, which it can then be removed from. */
+    removeFrom: Long? = null,
+) {
     var menu by remember { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
@@ -333,7 +345,7 @@ internal fun SongRow(song: Song, artwork: ArtworkLoader, onPlay: (Song) -> Unit,
             Modifier.fillMaxWidth().clickable { onPlay(song) }.height(76.dp).padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(song, artwork, 52.dp, RoundedCornerShape(14.dp))
+            Cover(song, viewModel.artwork, 52.dp, RoundedCornerShape(14.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(song.title, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -356,6 +368,33 @@ internal fun SongRow(song: Song, artwork: ArtworkLoader, onPlay: (Song) -> Unit,
                     Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more_options), tint = muted)
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    // Read only while the menu is open, so hearts never redraw the list.
+                    val favorite = song.id in viewModel.favoriteIds
+                    DropdownMenuItem(
+                        text = {
+                            Text(stringResource(if (favorite) R.string.remove_favorite else R.string.add_favorite))
+                        },
+                        onClick = {
+                            menu = false
+                            viewModel.setFavorite(song, !favorite)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.add_to_playlist)) },
+                        onClick = {
+                            menu = false
+                            viewModel.pickPlaylist(song)
+                        },
+                    )
+                    if (removeFrom != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.remove_from_playlist)) },
+                            onClick = {
+                                menu = false
+                                viewModel.removeFromPlaylist(removeFrom, song)
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.details)) },
                         onClick = {

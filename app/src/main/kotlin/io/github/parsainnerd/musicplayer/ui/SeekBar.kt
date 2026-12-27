@@ -41,17 +41,29 @@ import kotlinx.coroutines.delay
  * music is playing and the app is visible, and recomposes nothing but itself.
  */
 @Composable
-internal fun SeekBar(player: PlayerConnection, playing: NowPlaying) {
+internal fun SeekBar(
+    player: PlayerConnection,
+    playing: NowPlaying,
+    /** Hears every position the bar reads or seeks to. */
+    onPosition: (Long) -> Unit = {},
+    /** A time after the given one that the bar should also wake at. */
+    nextMoment: (Long) -> Long? = { null },
+) {
     var position by remember { mutableStateOf(0L) }
     var dragged by remember(playing.mediaId) { mutableStateOf<Float?>(null) }
+    val report by rememberUpdatedState(onPosition)
+    val moment by rememberUpdatedState(nextMoment)
     LaunchedEffect(playing.mediaId, playing.isPlaying, player.positionRevision) {
         while (true) {
             // Null after the app is hidden: the connection is gone and the loop ends.
             val now = player.position() ?: break
             position = now
+            report(now)
             if (!playing.isPlaying) break
             // Wake at the next half second; the player offers no position events.
-            delay(500 - now % 500)
+            val halfSecond = 500 - now % 500
+            val next = moment(now)
+            delay(if (next == null) halfSecond else (next - now).coerceIn(1L, halfSecond))
         }
     }
 
@@ -62,6 +74,7 @@ internal fun SeekBar(player: PlayerConnection, playing: NowPlaying) {
     fun seek(to: Float) {
         if (length <= 0) return
         position = (to * length).toLong()
+        report(position)
         player.seekTo(position)
     }
 
