@@ -1,5 +1,9 @@
 package io.github.parsainnerd.musicplayer.ui
 
+import io.github.parsainnerd.musicplayer.core.Song
+import io.github.parsainnerd.musicplayer.RECENT_ID
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -63,7 +67,8 @@ internal fun PlaylistList(viewModel: LibraryViewModel, bottom: PaddingValues, on
         return
     }
     val favorites = playlists.firstOrNull { it.id == FAVORITES_ID }
-    val own = playlists.filter { it.id != FAVORITES_ID }
+    val smart = playlists.filter { it.id < FAVORITES_ID }
+    val own = playlists.filter { it.id > FAVORITES_ID }
     LazyColumn(state = viewModel.playlistListState, contentPadding = bottom, modifier = Modifier.fillMaxSize()) {
         if (favorites != null) {
             item(key = FAVORITES_ID, contentType = "favorites") {
@@ -76,6 +81,17 @@ internal fun PlaylistList(viewModel: LibraryViewModel, bottom: PaddingValues, on
                     Tile(R.drawable.ic_heart, accent = true)
                 }
             }
+        }
+        items(smart, key = { it.id }, contentType = { "smart" }) { list ->
+                val recent = list.id == RECENT_ID
+                GroupRow(
+                    name = stringResource(if (recent) R.string.recently_played else R.string.most_played),
+                    count = list.songCount.toInt(),
+                    path = null,
+                    onClick = { onOpen(OpenGroup.Playlist(list.id, "")) },
+                ) {
+                    Tile(if (recent) R.drawable.ic_history else R.drawable.ic_chart)
+                }
         }
         if (!searching) {
             item(key = "new", contentType = "new") {
@@ -131,7 +147,31 @@ private fun PlaylistRow(viewModel: LibraryViewModel, playlist: Playlist, onOpen:
             }
         },
     ) {
-        Cover(playlist.songId?.let { viewModel.songFor(it) }, viewModel.artwork, 52.dp, RoundedCornerShape(14.dp))
+        PlaylistCover(viewModel, playlist.coverIds.mapNotNull { viewModel.songFor(it) }, 52.dp)
+    }
+}
+
+/** The songs a playlist's cover is made of: one per album, at most four. */
+internal fun collageSongs(songs: List<Song>): List<Song> {
+    val albums = HashSet<String>()
+    return songs.asSequence().filter { albums.add(it.albumArtUri) }.take(4).toList()
+}
+
+/** One cover, or a 2x2 collage when the playlist spans several albums. */
+@Composable
+internal fun PlaylistCover(viewModel: LibraryViewModel, songs: List<Song>, size: Dp) {
+    if (songs.size < 2) {
+        Cover(songs.firstOrNull(), viewModel.artwork, size, RoundedCornerShape(14.dp))
+        return
+    }
+    Column(Modifier.size(size).clip(RoundedCornerShape(14.dp))) {
+        for (row in 0..1) {
+            Row {
+                for (column in 0..1) {
+                    Cover(songs[(row * 2 + column) % songs.size], viewModel.artwork, size / 2, RectangleShape)
+                }
+            }
+        }
     }
 }
 

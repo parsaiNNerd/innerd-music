@@ -1,5 +1,9 @@
 package io.github.parsainnerd.musicplayer
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.drop
+import kotlin.math.abs
+import android.net.Uri
 import android.app.Application
 import android.content.Context
 import android.database.ContentObserver
@@ -24,7 +28,6 @@ import io.github.parsainnerd.musicplayer.core.SongLibrary
 import io.github.parsainnerd.musicplayer.core.SortOrder
 import io.github.parsainnerd.musicplayer.playback.PlayerConnection
 import io.github.parsainnerd.musicplayer.playback.toMediaItem
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -39,12 +42,10 @@ import kotlinx.coroutines.withContext
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("library", Context.MODE_PRIVATE)
     // First used off the main thread, when the songs are indexed.
-    private val library by lazy {
-        SongLibrary().apply {
-            // Stays on this phone: this directory is never part of a cloud backup.
-            openStore(File(getApplication<Application>().noBackupFilesDir, "collections.txt").path)
-        }
-    }
+    private val library by lazy { MusicCore.library(application) }
+    // Songs handed over by other apps; they are not in the library.
+    private val externalSongs = mutableMapOf<Long, Song>()
+    private var externalJob: Job? = null
     private val libraryReady = CompletableDeferred<Unit>()
     // Changes to favorites and playlists are saved one at a time, in order.
     private val changes = Mutex()
@@ -114,6 +115,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val settings = Settings(application)
     var theme by mutableStateOf(settings.theme)
         private set
+    var language by mutableStateOf(settings.language)
+        private set
+    private var shownLanguage = ""
+
+    /** Set when the now-playing screen should open, for a file from another app. */
+    var openPlayer by mutableStateOf(false)
+    val hasExternal get() = externalSongs.isNotEmpty()
     var defaultSort by mutableStateOf(settings.defaultSort)
         private set
 
@@ -178,6 +186,91 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         refresh()
     }
 
+    fun chooseLanguage(chosen: AppLanguage) {
+        language = chosen
+        settings.language = chosen
+    }
+
+    /** The screen is now in [code]; names made while reading the library follow it. */
+    fun showingLanguage(code: String) {
+        val changed = shownLanguage.isNotEmpty() && shownLanguage != code
+        shownLanguage = code
+        if (changed && started) reload()
+    }
+
+    private fun string(id: Int, vararg values: Any): String =
+        getApplication<Application>().localized().getString(id, *values)
+
+    fun playNext(song: Song) = enqueue(song, true)
+
+    fun addToQueue(song: Song) = enqueue(song, false)
+
+    private fun enqueue(song: Song, next: Boolean) {
+        player.enqueue(song, string(R.string.unknown_artist), next)
+        toast(if (next) R.string.will_play_next else R.string.added_to_queue)
+    }
+
+    /** Saves the order of a user playlist. */
+    fun reorder(id: Long, ordered: List<Song>) {
+        groupSongs = ordered
+        val ids = ordered.map { it.id }
+        change {
+            if (!withContext(Dispatchers.Default) { library.reorderPlaylist(id, ids) }) toast(R.string.save_failed)
+        }
+    }
+
+    /**
+     * Plays a file another app asked for. A song of the library plays with its folder
+     * as the queue, any other file alone.
+     */
+    fun openExternal(uri: Uri, permitted: Boolean) {
+        externalJob?.cancel()
+        externalJob = viewModelScope.launch {
+            if (permitted) {
+                start()
+                withTimeoutOrNull(5_000) { libraryReady.await() }
+            }
+            val application = getApplication<Application>()
+            val byId = songsById
+            var known: Song? = null
+            var file: Song? = null
+            withContext(Dispatchers.IO) {
+                val name = fileNameOf(application, uri)
+                known = mediaId(uri)?.let(byId::get)?.takeIf { name.isEmpty() || it.fileName == name }
+                if (known == null) {
+                    file = readExternal(application, uri)
+                    val read = file ?: return@withContext
+                    known = byId.values.firstOrNull {
+                        name.isNotEmpty() && it.fileName == name && read.durationMs > 0 &&
+                            abs(it.durationMs - read.durationMs) <= 2_000
+                    }
+                }
+            }
+            val song = known ?: file
+            if (song == null) {
+                toast(R.string.cannot_play)
+                return@launch
+            }
+            val queue = if (song.id < 0) {
+                externalSongs[song.id] = song
+                listOf(song)
+            } else {
+                withContext(Dispatchers.Default) { library.folderSongs(song.folderPath).mapNotNull(byId::get) }
+                    .ifEmpty { listOf(song) }
+            }
+            play(song, queue)
+            openPlayer = true
+        }
+    }
+
+    /** The MediaStore id in a media or Files app uri. */
+    private fun mediaId(uri: Uri): Long? = when (uri.authority) {
+        "media" -> uri.lastPathSegment?.toLongOrNull()?.takeIf { uri.path.orEmpty().contains("/audio/media/") }
+        "com.android.providers.media.documents" ->
+            uri.lastPathSegment?.takeIf { it.startsWith("audio:") }?.substringAfter(':')?.toLongOrNull()
+        else -> null
+    }
+
     fun chooseTheme(chosen: AppTheme) {
         theme = chosen
         settings.theme = chosen
@@ -197,7 +290,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun playFromGroup(song: Song) = play(song, groupSongs.orEmpty())
 
     private fun play(song: Song, shown: List<Song>) {
-        val unknown = getApplication<Application>().getString(R.string.unknown_artist)
+        val unknown = string(R.string.unknown_artist)
         playJob?.cancel()
         playJob = viewModelScope.launch {
             val (items, index) = withContext(Dispatchers.Default) {
@@ -234,8 +327,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun pickPlaylist(song: Song) {
         viewModelScope.launch {
             libraryReady.await()
-            val label = getApplication<Application>().getString(R.string.favorites)
-            val all = withContext(Dispatchers.Default) { library.playlists("", label) }
+            val all = loadPlaylists("").filter { it.id >= FAVORITES_ID }
             dialog = PlaylistDialog.Pick(song, all)
         }
     }
@@ -312,13 +404,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun toast(message: Int, vararg values: String) {
-        val application = getApplication<Application>()
-        Toast.makeText(application, application.getString(message, *values), Toast.LENGTH_SHORT).show()
+        Toast.makeText(getApplication<Application>(), string(message, *values), Toast.LENGTH_SHORT).show()
     }
 
-    fun songFor(mediaId: String): Song? = mediaId.toLongOrNull()?.let(songsById::get)
+    fun songFor(mediaId: String): Song? = mediaId.toLongOrNull()?.let(::songFor)
 
-    fun songFor(id: Long): Song? = songsById[id]
+    fun songFor(id: Long): Song? = if (id < 0) externalSongs[id] else songsById[id]
 
     private fun reload() {
         val previous = loadJob
@@ -327,7 +418,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val all = withContext(Dispatchers.IO) {
                     val application = getApplication<Application>()
-                    val root = application.getString(R.string.internal_storage)
+                    val root = string(R.string.internal_storage)
                     readSongs(application.contentResolver, sort, root) { chunk ->
                         withContext(Dispatchers.Main) {
                             if (!indexed && query.isEmpty()) {
@@ -387,7 +478,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         artistsJob?.cancel()
         artistsJob = viewModelScope.launch {
             val text = if (tab == LibraryTab.ARTISTS) query else ""
-            val unknown = getApplication<Application>().getString(R.string.unknown_artist)
+            val unknown = string(R.string.unknown_artist)
             val result = withContext(Dispatchers.Default) { library.artists(text, unknown) }
             if (artistsShownFor != text) artistListState.requestScrollToItem(0)
             artistsShownFor = text
@@ -412,7 +503,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         albumsJob?.cancel()
         albumsJob = viewModelScope.launch {
             val text = if (tab == LibraryTab.ALBUMS) query else ""
-            val unknown = getApplication<Application>().getString(R.string.unknown_artist)
+            val unknown = string(R.string.unknown_artist)
             val result = withContext(Dispatchers.Default) { library.albums(text, unknown) }
             if (albumsShownFor != text) albumListState.requestScrollToItem(0)
             albumsShownFor = text
@@ -435,12 +526,18 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         playlistsJob?.cancel()
         playlistsJob = viewModelScope.launch {
             val text = if (tab == LibraryTab.PLAYLISTS) query else ""
-            val label = getApplication<Application>().getString(R.string.favorites)
-            val result = withContext(Dispatchers.Default) { library.playlists(text, label) }
+            val result = loadPlaylists(text)
             if (playlistsShownFor != text) playlistListState.requestScrollToItem(0)
             playlistsShownFor = text
             playlists = result
         }
+    }
+
+    private suspend fun loadPlaylists(search: String): List<Playlist> {
+        val favorites = string(R.string.favorites)
+        val recent = string(R.string.recently_played)
+        val most = string(R.string.most_played)
+        return withContext(Dispatchers.Default) { library.playlists(search, favorites, recent, most) }
     }
 
     private fun refreshGroup() {
@@ -459,6 +556,18 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             }
             // The artist, folder or album may be gone after a media scan. A playlist may be empty.
             if (result.isEmpty() && group !is OpenGroup.Playlist) closeGroup() else groupSongs = result
+        }
+    }
+
+    // After every property, which these use.
+    init {
+        player.onError = { toast(R.string.cannot_play) }
+        viewModelScope.launch {
+            MusicCore.history.drop(1).collect {
+                refreshPlaylists()
+                val open = openGroup
+                if (open is OpenGroup.Playlist && open.id < 0) refreshGroup()
+            }
         }
     }
 

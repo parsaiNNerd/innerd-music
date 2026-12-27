@@ -1,7 +1,14 @@
 package io.github.parsainnerd.musicplayer.playback
 
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.Executors
+import io.github.parsainnerd.musicplayer.MusicCore
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -19,6 +26,11 @@ import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import io.github.parsainnerd.musicplayer.MainActivity
 import io.github.parsainnerd.musicplayer.R
 import kotlin.random.Random
@@ -28,6 +40,16 @@ import kotlin.random.Random
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var covers: CoverBitmapLoader? = null
+
+    // Lives here, so it runs with the screen off and the app swiped away. The player
+    // keeps the phone awake while playing, so no alarm or wake lock of our own.
+    private val sleep = SleepTimer()
+    private val handler = Handler(Looper.getMainLooper())
+    private val sleepTick = Runnable { runSleepTimer() }
+    private val counter = PlayCounter()
+    private val countTick = Runnable { runPlayCounter() }
+    // Writing the history waits for the disk, so not on the main thread.
+    private val recorder = Executors.newSingleThreadExecutor()
 
     override fun onCreate() {
         super.onCreate()
@@ -70,7 +92,32 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                val changed = if (playWhenReady) {
+                    sleep.onPlayPressed(SystemClock.elapsedRealtime())
+                } else {
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && sleep.onSongEnded()
+                }
+                if (changed) applySleepTimer()
+            }
+
+            // Before the music comes back by itself after an interruption, apply a time
+            // that ran out meanwhile.
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) runSleepTimer()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                runSleepTimer()
+                runPlayCounter()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
+                // The last song of a queue may end without the pause above.
+                if (player.playbackState == Player.STATE_ENDED && sleep.onSongEnded()) {
+                    player.playWhenReady = false
+                    applySleepTimer()
+                }
                 if (player.playbackState == Player.STATE_READY) failures = 0
                 // Stop (also sent when the notification is dismissed) keeps the wish
                 // to play. Drop it, so nothing can restart the music by itself.
@@ -89,6 +136,8 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                counter.newSong()
+                runPlayCounter()
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                     failures = 0
                     if (player.shuffleModeEnabled) shuffleFromCurrent(player)
@@ -107,11 +156,112 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
             .setBitmapLoader(CacheBitmapLoader(loader))
+            .setCallback(SessionCallback())
             .build()
 
         val notification = DefaultMediaNotificationProvider.Builder(this).build()
         notification.setSmallIcon(R.drawable.ic_note)
         setMediaNotificationProvider(notification)
+    }
+
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val result = super.onConnect(session, controller)
+            // Only this app may set the timer.
+            if (!result.isAccepted || controller.packageName != packageName) return result
+            return MediaSession.ConnectionResult.accept(
+                result.availableSessionCommands.buildUpon()
+                    .add(SessionCommand(SLEEP_COMMAND, Bundle.EMPTY))
+                    .add(SessionCommand(QUEUE_COMMAND, Bundle.EMPTY))
+                    .build(),
+                result.availablePlayerCommands,
+            )
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            val own = controller.packageName == packageName
+            when {
+                own && customCommand.customAction == SLEEP_COMMAND -> {
+                    sleep.choose(args.getInt(SLEEP_CHOICE, SLEEP_OFF), SystemClock.elapsedRealtime())
+                    applySleepTimer()
+                }
+                own && customCommand.customAction == QUEUE_COMMAND ->
+                    enqueue(session.player as ExoPlayer, mediaItem(args), args.getBoolean(QUEUE_NEXT))
+                else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+    }
+
+    private fun enqueue(player: ExoPlayer, item: MediaItem, next: Boolean) {
+        val count = player.mediaItemCount
+        if (count == 0) {
+            player.setMediaItem(item)
+            player.prepare()
+            player.play()
+            return
+        }
+        // The shuffled order as it is now; the player would place a new item at random.
+        val timeline = player.currentTimeline
+        val order = ArrayList<Int>(count)
+        var index = timeline.getFirstWindowIndex(true)
+        while (index != C.INDEX_UNSET) {
+            order += index
+            index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, true)
+        }
+        val current = player.currentMediaItemIndex
+        val at = if (next) current + 1 else count
+        player.addMediaItem(at, item)
+        if (player.shuffleModeEnabled) {
+            val moved = insertIntoOrder(order, current, at, next)
+            player.setShuffleOrder(DefaultShuffleOrder(moved, Random.nextLong()))
+        }
+    }
+
+    private fun runPlayCounter() {
+        handler.removeCallbacks(countTick)
+        val player = session?.player ?: return
+        val id = player.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        val step = counter.update(SystemClock.elapsedRealtime(), player.isPlaying, player.duration)
+        if (step.count) {
+            val context = applicationContext
+            recorder.execute {
+                if (MusicCore.library(context).recordPlay(id)) MusicCore.history.update { it + 1 }
+            }
+        }
+        step.delayMs?.let { handler.postDelayed(countTick, it) }
+    }
+
+    /** After the timer changed: tells the player and the screen, and reschedules. */
+    private fun applySleepTimer() {
+        val session = session ?: return
+        (session.player as ExoPlayer).pauseAtEndOfMediaItems = sleep.state.endOfSong
+        session.setSessionExtras(sleep.state.toBundle())
+        runSleepTimer()
+    }
+
+    /** Fades, pauses or waits, as the timer says. One delayed message, no polling. */
+    private fun runSleepTimer() {
+        handler.removeCallbacks(sleepTick)
+        val session = session ?: return
+        val player = session.player
+        val step = sleep.step(SystemClock.elapsedRealtime(), player.isPlaying)
+        if (step.pause) {
+            // Also clears "play when ready" during a call, so nothing resumes by itself.
+            player.pause()
+            session.setSessionExtras(sleep.state.toBundle())
+        }
+        // After the pause, so the end of the fade is not heard at full volume.
+        player.volume = step.volume
+        step.delayMs?.let { handler.postDelayed(sleepTick, it) }
     }
 
     /** Puts the current song first in the shuffled order, so every other song follows it. */
@@ -131,6 +281,9 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        handler.removeCallbacks(sleepTick)
+        handler.removeCallbacks(countTick)
+        recorder.shutdown()
         session?.let {
             it.player.release()
             it.release()

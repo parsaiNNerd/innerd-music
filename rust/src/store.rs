@@ -18,16 +18,16 @@ const DURATION_SLACK_MS: i64 = 2000;
 /// What is remembered about a saved song, enough to find it again after a rescan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedSong {
-    id: i64,
-    duration_ms: i64,
-    folder_path: String,
-    file_name: String,
-    title: String,
-    artist: String,
+    pub(crate) id: i64,
+    pub(crate) duration_ms: i64,
+    pub(crate) folder_path: String,
+    pub(crate) file_name: String,
+    pub(crate) title: String,
+    pub(crate) artist: String,
 }
 
 impl SavedSong {
-    fn of(song: &Song) -> Self {
+    pub(crate) fn of(song: &Song) -> Self {
         Self {
             id: song.id,
             duration_ms: song.duration_ms,
@@ -56,6 +56,11 @@ pub struct Lookup {
 }
 
 impl Lookup {
+    /// Where the song with this id is in the library.
+    pub(crate) fn position(&self, id: i64) -> Option<usize> {
+        self.by_id.get(&id).copied()
+    }
+
     pub fn build<'a>(songs: impl Iterator<Item = &'a Song>) -> Self {
         let mut lookup = Self::default();
         for (at, song) in songs.enumerate() {
@@ -73,7 +78,7 @@ impl Lookup {
 
 /// One saved entry that has a song in the library.
 pub struct Match {
-    entry: usize,
+    pub(crate) entry: usize,
     pub song: usize,
     /// Found at the same file, not only by its tags.
     same_file: bool,
@@ -292,6 +297,36 @@ impl Store {
         })
     }
 
+    /// Puts the shown songs of a playlist in the order of `order`, which must name
+    /// each of them once. Hidden entries keep their places.
+    pub fn reorder<'a>(
+        &mut self,
+        id: i64,
+        order: &[i64],
+        lookup: &Lookup,
+        song_at: impl Fn(usize) -> &'a Song,
+    ) -> bool {
+        let Some(list) = self.list(id).filter(|_| id != FAVORITES) else {
+            return false;
+        };
+        let hits = resolve(list, lookup, &song_at);
+        let entry_of: HashMap<i64, usize> =
+            hits.iter().map(|m| (song_at(m.song).id, m.entry)).collect();
+        let mut seen = HashSet::new();
+        if order.len() != hits.len()
+            || !order
+                .iter()
+                .all(|id| entry_of.contains_key(id) && seen.insert(*id))
+        {
+            return false;
+        }
+        let mut songs = list.songs.clone();
+        for (slot, song) in hits.iter().zip(order) {
+            songs[slot.entry] = list.songs[entry_of[song]].clone();
+        }
+        self.change_list(id, |list| list.songs = songs)
+    }
+
     /// Brings ids and tags up to date for entries still at the same file. Entries
     /// without a song, for example on a removed SD card, stay as they are.
     pub fn refresh<'a>(&mut self, lookup: &Lookup, song_at: impl Fn(usize) -> &'a Song) {
@@ -315,14 +350,14 @@ impl Store {
     }
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('\t', "\\t")
         .replace('\n', "\\n")
         .replace('\r', "\\r")
 }
 
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -416,6 +451,11 @@ fn write(path: &Path, data: &Data) -> io::Result<()> {
             );
         }
     }
+    save(path, &text)
+}
+
+/// Writes beside the file and renames over it.
+pub(crate) fn save(path: &Path, text: &str) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     let mut file = fs::File::create(&temporary)?;
     file.write_all(text.as_bytes())?;

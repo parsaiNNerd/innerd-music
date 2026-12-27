@@ -1,9 +1,13 @@
 package io.github.parsainnerd.musicplayer.playback
 
+import io.github.parsainnerd.musicplayer.localized
+import io.github.parsainnerd.musicplayer.R
+import androidx.media3.common.PlaybackException
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -17,6 +21,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.parsainnerd.musicplayer.core.Song
@@ -36,16 +41,34 @@ data class NowPlaying(
 
 data class QueueEntry(val title: String, val artist: String)
 
-fun Song.toMediaItem(unknownArtist: String): MediaItem = MediaItem.Builder()
-    .setMediaId(id.toString())
-    .setUri(contentUri)
+private const val NO_ARTIST = "noArtist"
+
+fun Song.toMediaItem(unknownArtist: String): MediaItem = mediaItem(toArgs(unknownArtist))
+
+/** What a media item is made of, in a form a session command can carry. */
+internal fun Song.toArgs(unknownArtist: String) = Bundle().also {
+    it.putString("id", id.toString())
+    it.putString("uri", contentUri)
+    it.putString("title", title)
+    it.putString("artist", artist.ifBlank { unknownArtist })
+    it.putBoolean(NO_ARTIST, artist.isBlank())
+    it.putString("album", album)
+    it.putLong("duration", durationMs)
+    // A file from another app has its cover inside, which the player reads itself.
+    if (id >= 0) it.putString("art", if (Build.VERSION.SDK_INT >= 29) contentUri else albumArtUri)
+}
+
+internal fun mediaItem(args: Bundle): MediaItem = MediaItem.Builder()
+    .setMediaId(args.getString("id").orEmpty())
+    .setUri(args.getString("uri"))
     .setMediaMetadata(
         MediaMetadata.Builder()
-            .setTitle(title)
-            .setArtist(artist.ifBlank { unknownArtist })
-            .setAlbumTitle(album)
-            .setDurationMs(durationMs)
-            .setArtworkUri(Uri.parse(if (Build.VERSION.SDK_INT >= 29) contentUri else albumArtUri))
+            .setTitle(args.getString("title"))
+            .setArtist(args.getString("artist"))
+            .setAlbumTitle(args.getString("album"))
+            .setDurationMs(args.getLong("duration").takeIf { it > 0 })
+            .setArtworkUri(args.getString("art")?.let(Uri::parse))
+            .setExtras(Bundle().apply { putBoolean(NO_ARTIST, args.getBoolean(NO_ARTIST)) })
             .build(),
     )
     .build()
@@ -63,10 +86,17 @@ class PlayerConnection(private val context: Context) : Player.Listener {
     var currentIndex by mutableStateOf(0)
         private set
 
+    /** The service's sleep timer; off while not connected. */
+    var sleep by mutableStateOf(SleepState())
+        private set
+
     /** Changes when the position may have jumped, so a seek bar reads it again. */
     var positionRevision by mutableStateOf(0)
         private set
     val isConnected get() = controller != null
+
+    /** Told when a file cannot be played. */
+    var onError: () -> Unit = {}
 
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -75,7 +105,13 @@ class PlayerConnection(private val context: Context) : Player.Listener {
     fun connect() {
         if (future != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val connecting = MediaController.Builder(context, token).buildAsync()
+        val connecting = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+                    sleep = extras.toSleepState()
+                }
+            })
+            .buildAsync()
         future = connecting
         val main = Handler(Looper.getMainLooper())
         connecting.addListener(
@@ -96,6 +132,7 @@ class PlayerConnection(private val context: Context) : Player.Listener {
     private fun onConnected(connected: MediaController) {
         controller = connected
         connected.addListener(this)
+        sleep = connected.sessionExtras.toSleepState()
         readQueue(connected)
         readState(connected)
         positionRevision++
@@ -107,6 +144,7 @@ class PlayerConnection(private val context: Context) : Player.Listener {
         controller?.removeListener(this)
         controller = null
         pending = null
+        sleep = SleepState()
         future?.let { MediaController.releaseFuture(it) }
         future = null
     }
@@ -128,11 +166,25 @@ class PlayerConnection(private val context: Context) : Player.Listener {
         it.play()
     }
 
+    /** Puts [song] after the current one, or at the end. An empty queue starts it. */
+    fun enqueue(song: Song, unknownArtist: String, next: Boolean) = withController {
+        val args = song.toArgs(unknownArtist).apply { putBoolean(QUEUE_NEXT, next) }
+        it.sendCustomCommand(SessionCommand(QUEUE_COMMAND, Bundle.EMPTY), args)
+    }
+
+    override fun onPlayerError(error: PlaybackException) = onError()
+
     fun playPause() = withController { Util.handlePlayPauseButtonAction(it) }
 
     fun previous() = withController { it.seekToPrevious() }
 
     fun next() = withController { it.seekToNext() }
+
+    /** [choice] is minutes, [SLEEP_OFF] or [SLEEP_END_OF_SONG]. */
+    fun setSleepTimer(choice: Int) = withController {
+        val args = Bundle().apply { putInt(SLEEP_CHOICE, choice) }
+        it.sendCustomCommand(SessionCommand(SLEEP_COMMAND, Bundle.EMPTY), args)
+    }
 
     /** The playback position, or null while not connected. */
     fun position(): Long? = controller?.currentPosition
@@ -166,10 +218,24 @@ class PlayerConnection(private val context: Context) : Player.Listener {
         }
     }
 
+    /** "Unknown" follows the app's language, also for items queued before a change. */
+    private fun artistOf(metadata: MediaMetadata): String =
+        if (metadata.extras?.getBoolean(NO_ARTIST) == true) {
+            context.localized().getString(R.string.unknown_artist)
+        } else {
+            metadata.artist?.toString().orEmpty()
+        }
+
     private fun readQueue(player: Player) {
+        val unknown = context.localized().getString(R.string.unknown_artist)
         queue = List(player.mediaItemCount) {
             val metadata = player.getMediaItemAt(it).mediaMetadata
-            QueueEntry(metadata.title?.toString().orEmpty(), metadata.artist?.toString().orEmpty())
+            val artist = if (metadata.extras?.getBoolean(NO_ARTIST) == true) {
+                unknown
+            } else {
+                metadata.artist?.toString().orEmpty()
+            }
+            QueueEntry(metadata.title?.toString().orEmpty(), artist)
         }
     }
 
@@ -179,7 +245,7 @@ class PlayerConnection(private val context: Context) : Player.Listener {
             NowPlaying(
                 mediaId = it.mediaId,
                 title = it.mediaMetadata.title?.toString().orEmpty(),
-                artist = it.mediaMetadata.artist?.toString().orEmpty(),
+                artist = artistOf(it.mediaMetadata),
                 showPlay = Util.shouldShowPlayButton(player),
                 isPlaying = player.isPlaying,
                 shuffle = player.shuffleModeEnabled,

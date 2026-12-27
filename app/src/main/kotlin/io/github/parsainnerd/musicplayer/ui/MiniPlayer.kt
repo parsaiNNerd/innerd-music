@@ -58,14 +58,18 @@ fun MiniPlayer(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Control(R.drawable.ic_previous, R.string.previous, playing.canPrevious, player::previous)
-            Control(
-                if (playing.showPlay) R.drawable.ic_play else R.drawable.ic_pause,
-                if (playing.showPlay) R.string.play else R.string.pause,
-                true,
-                player::playPause,
-            )
-            Control(R.drawable.ic_next, R.string.next, playing.canNext, player::next)
+            LeftToRight {
+                Row {
+                    Control(R.drawable.ic_previous, R.string.previous, playing.canPrevious, player::previous)
+                    Control(
+                        if (playing.showPlay) R.drawable.ic_play else R.drawable.ic_pause,
+                        if (playing.showPlay) R.string.play else R.string.pause,
+                        true,
+                        player::playPause,
+                    )
+                    Control(R.drawable.ic_next, R.string.next, playing.canNext, player::next)
+                }
+            }
             Control(R.drawable.ic_queue, R.string.queue, true, onQueue)
         }
     }

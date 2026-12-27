@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Music</string>
+    <string name="app_name" translatable="false">Music</string>
+    <string name="title">Music</string>
     <string name="welcome_body">To find and play the songs on your phone, Music needs permission to access your audio files.\n\nNothing leaves your phone.</string>
     <string name="welcome_continue">Continue</string>
     <string name="denied_title">Permission needed</string>
@@ -82,4 +83,31 @@
     <string name="search_hint_albums">Album or artist</string>
     <string name="no_albums">No albums found</string>
     <string name="show_lyrics">Show lyrics</string>
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="sleep_off">Off</string>
+    <string name="sleep_end_of_song">End of current song</string>
+    <string name="sleep_end_short">End of song</string>
+    <string name="minutes_short">%1$d min</string>
+    <string name="sleep_remaining">Pauses in %1$s</string>
+    <string name="language">Language</string>
+    <string name="recently_played">Recently played</string>
+    <string name="most_played">Most played</string>
+    <string name="play_next">Play next</string>
+    <string name="add_to_queue">Add to queue</string>
+    <string name="will_play_next">Will play next</string>
+    <string name="added_to_queue">Added to queue</string>
+    <string name="cannot_play">Can’t play this file</string>
+    <string name="drag_to_reorder">Hold and drag to reorder</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="unknown_value">Unknown</string>
+    <string name="format">Format</string>
+    <string name="bitrate">Bitrate</string>
+    <string name="sample_rate">Sample rate</string>
+    <string name="file_size">File size</string>
+    <string name="path">Location</string>
+    <string name="kbps">%1$d kbps</string>
+    <string name="hertz">%1$d Hz</string>
+    <string name="language_english" translatable="false">English</string>
+    <string name="language_persian" translatable="false">فارسی</string>
 </resources>

@@ -2,6 +2,7 @@
 
 mod collections;
 mod groups;
+mod history;
 mod lyrics;
 mod normalize;
 mod store;
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
 pub use collections::Playlist;
 use groups::Groups;
 pub use groups::{AlbumGroup, ArtistGroup, FolderGroup};
+use history::History;
 pub use lyrics::{LyricLine, Lyrics, read_lyrics};
 use normalize::{normalize, sort_key};
 pub use store::AddResult;
@@ -169,6 +171,8 @@ pub struct SongLibrary {
     index: RwLock<Index>,
     /// Locked after `index` when both are needed.
     store: Mutex<Store>,
+    /// Locked after `store` when both are needed.
+    history: Mutex<History>,
 }
 
 impl SongLibrary {

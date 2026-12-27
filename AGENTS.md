@@ -55,15 +55,12 @@ iNNerd Files (innerd-files), following all the same rules.
 
 These replace the "later, only if Parsa asks" note above for these features.
 
-## Parsa's new chosen list and order (2026-12-27, one step at a time)
+## Parsa's new chosen list and order (2026-12-27)
 
-1. Albums tab + lyrics tap toggle on the cover: done in code.
-2. Sleep timer: **next**.
-3. Persian language.
-4. Website (`index.html`).
-
-This replaces the older "not on the list" note for albums and sleep timer.
-Equalizer is not on the list. Do not start a step before the previous one is done.
+Albums, lyrics tap, sleep timer, Persian, website, Recently/Most played,
+Play next / Add to queue, playlist reorder and cover, open audio from other
+apps and song details are **all done in code**. Next step: **Parsa decides**.
+Equalizer, tag editing, deleting songs and anything online are not on the list.
 
 ## Fixed architecture decisions (do not change without asking)
 
@@ -170,11 +167,113 @@ Equalizer is not on the list. Do not start a step before the previous one is don
 
 ## Current status
 
-- Date: 2026-12-27. Albums tab and lyrics tap toggle are code complete on top
-  of v0.1.5. **No APK with this step has been built by an AI**, so it is not
-  verified on Android.
-- Next step: **sleep timer**. First push, let CI build, fix any compile errors,
-  and test this step on the Xiaomi 14T.
+- Date: 2026-12-27. All features of the list above are code complete. **No APK
+  with them has been built by an AI**; the Android code has never been type
+  checked. Expect possible compile errors on the first CI run.
+- Next step: **Parsa decides**. First push, let CI build, fix errors, then run
+  the phone checklists on the Xiaomi 14T.
+
+### Persian (this step)
+- `values-fa/strings.xml`; `localeFilters` keeps `en` and `fa`. Settings >
+  Language: System / English / فارسی. System means Persian on a Persian phone,
+  else English.
+- `Language.kt` wraps the activity context; a change recreates the activity
+  (playback and ViewModel stay). Dialogs and menus get the same direction.
+- The launcher label stays "Music"; the in-app title is a separate string.
+- RTL: layout mirrors. Seek bar and previous/play/next stay left to right (media
+  convention). Back, queue and lyrics icons mirror. Numbers use Persian digits;
+  dates in details use the Persian calendar.
+- The notification is Android's/Media3's and follows the phone's language.
+
+### Website
+- `index.html` at the repo root. **Parsa must enable GitHub Pages** (Settings >
+  Pages > Deploy from a branch > `main`, `/ (root)`).
+
+### Recently / Most played, queue actions
+- A play counts after 10 s of actual playback, or half of a song under 20 s
+  (`PlayCounter.kt`, recorded by the service, also with the app swiped away).
+- Rust `history.rs`, file `history.txt` in `noBackupFilesDir`; matched like
+  playlist entries. Keeps 1000 songs, shows 100 per list. Pinned after Favorites.
+- `MusicCore` is the one `SongLibrary` of the process (screen and service).
+- Play next / Add to queue go through a session command; the service keeps the
+  chosen place in the shuffled order. **With an empty queue either one starts
+  the song.** The queue sheet lists timeline order, also when shuffled.
+
+### Playlist reorder and cover
+- User playlists only: long-press the handle and drag; saved on release
+  (`reorder_playlist`, hidden missing songs keep their places). TalkBack has
+  Move up / Move down.
+- Cover: one cover, or a 2x2 collage when there are at least two albums (two or
+  three repeat). Favorites and smart lists keep an icon tile in the tab.
+
+### Open from other apps, details
+- VIEW intent for `audio/*`, Ogg and FLAC; the activity is now `singleTask`.
+  A recognised library song plays with its folder, anything else alone (negative
+  id, no favorite, not in history). Works without the library permission.
+- The read grant belongs to the activity: after swiping the app away, an
+  outside file may stop being readable.
+- Details reads size, bitrate and sample rate from the file on demand
+  (`SongDetails.kt`); unknown values say so. No new dependencies.
+
+### Tested for this step (on Linux, without the Android SDK)
+- `cargo test --locked`: 54 passed; `cargo clippy --all-targets` clean.
+- 13 Kotlin unit tests (sleep timer, play counter, shuffle insert, language)
+  passed with kotlinc and JUnit 4.13.2, not through Gradle.
+- All Kotlin files parse; XML parses; Persian has every translatable string with
+  matching placeholders.
+
+### NOT tested
+Gradle build, UniFFI bindings, Android Kotlin type check, the website in a
+browser, and everything on a phone.
+
+### Phone checklist for this step
+Language switch from Settings and from the phone, both directions, all screens
+and dialogs, A-Z index on the left, seek bar; play counts and both lists after
+restart and update; Play next / Add to queue playing, paused, shuffled, empty;
+drag in a long playlist with auto-scroll, restart; collage; open files from
+Files, a chat app and a file manager, cold and while playing, a broken file, no
+permission; details for MP3, FLAC, M4A, Ogg; website on phone and desktop.
+
+### Sleep timer
+- Moon button at the top of now-playing, left of Lyrics (`ui/SleepTimerUi.kt`):
+  Off, 5, 10, 15, 30, 45, 60 min, End of current song. Minutes left (rounded up)
+  show beside the moon and in the picker.
+- Decisions are in `playback/SleepTimer.kt` (pure Kotlin, unit tested); the
+  service only applies them. It is in Kotlin because it drives the Android
+  player; no Rust or bridge calls.
+- Screen and service talk through one session command and session extras
+  (`SleepSession.kt`). Only this app's controllers get the command.
+- Minutes: 4 s volume fade ending at the deadline, then pause. One delayed
+  Handler message, no alarm, no own wake lock, **no new permissions** (the
+  player's wake lock keeps the phone awake while playing).
+- A time that runs out while paused or during a call clears "play when ready",
+  so nothing resumes by itself. If the phone slept past it, a later play press
+  is not stopped.
+- End of current song: ExoPlayer `pauseAtEndOfMediaItems`, so it also stops
+  with repeat all or one. Skipping to another song moves the wait to that song.
+- Not kept after a restart, or if the service stops (swiped away while paused,
+  when nothing is playing anyway).
+- New test-only dependency: JUnit 4.13.2 (latest JUnit 4; runs as Android local
+  unit tests, `gradlew testDebugUnitTest`). CI does not run it, since the
+  workflow was not changed.
+
+### Tested for the sleep timer
+- `SleepTimerTest`: 9 tests passed (kotlinc 2.5.0 and JUnit 4.13.2, not
+  through Gradle).
+- `cargo test --locked`: 49 passed (Rust unchanged).
+- All Kotlin files have no syntax errors (parse only); XML parses.
+
+### NOT tested for the sleep timer
+Gradle build, Kotlin type check of the service, connection and UI changes
+(Media3 and Compose calls), and everything on a phone.
+
+### Phone checklist for the sleep timer
+Set 5 min: countdown, fade, pause; change and cancel, also during the fade
+(volume returns); screen off; swipe away while playing; rotate with the picker
+open; reopen the app and see the time left; End of current song with repeat off,
+all and one, on the last song, and after skipping; let it expire during a call
+and while paused, then check nothing resumes; play works afterwards from the
+app, notification and Bluetooth.
 
 ### Albums and lyrics tap (this step)
 - Fifth tab, Albums: Tracks | Artists | Folders | Playlists | Albums. The row
@@ -390,3 +489,8 @@ headphones, calls, deny notifications, last row above the mini-player.
   sort order of your songs. About now lives there.
 - 2026-12-27: New Albums tab: browse and search your albums and play one in
   track order. Tap the cover on the now-playing screen to show or hide lyrics.
+- 2026-12-27: Sleep timer: pause the music after 5 to 60 minutes or at the end
+  of the current song. Find the moon button on the now-playing screen.
+- 2026-12-27: Persian language with right-to-left layout; Recently and Most
+  played; Play next and Add to queue; drag to reorder playlists, with covers;
+  open audio files from other apps; full song details; a website.

@@ -80,6 +80,7 @@ internal fun SeekBar(
 
     val active = MaterialTheme.colorScheme.onBackground
     val label = stringResource(R.string.seek)
+    LeftToRight {
     Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp)) {
         Canvas(
             Modifier
@@ -122,5 +123,6 @@ internal fun SeekBar(
             Text(formatDuration(shown), color = muted, fontSize = 12.sp)
             Text(formatDuration(duration), color = muted, fontSize = 12.sp)
         }
+    }
     }
 }

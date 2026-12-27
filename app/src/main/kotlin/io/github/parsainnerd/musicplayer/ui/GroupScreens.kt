@@ -1,5 +1,7 @@
 package io.github.parsainnerd.musicplayer.ui
 
+import io.github.parsainnerd.musicplayer.RECENT_ID
+import io.github.parsainnerd.musicplayer.MOST_ID
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -115,11 +117,20 @@ internal fun TabRow(selected: LibraryTab, onSelect: (LibraryTab) -> Unit) {
 
 /** Title and back button of an open group; an album also shows its artist. */
 @Composable
-internal fun GroupBar(group: OpenGroup, onBack: () -> Unit) {
+internal fun GroupBar(
+    group: OpenGroup,
+    onBack: () -> Unit,
+    /** A cover shown before the title. */
+    cover: (@Composable () -> Unit)? = null,
+) {
     val title = when (group) {
         is OpenGroup.Artist -> group.name.ifEmpty { stringResource(R.string.unknown_artist) }
-        is OpenGroup.Folder -> group.name
-        is OpenGroup.Playlist -> group.name.ifEmpty { stringResource(R.string.favorites) }
+        is OpenGroup.Folder -> if (group.path.isEmpty()) stringResource(R.string.internal_storage) else group.name
+        is OpenGroup.Playlist -> when (group.id) {
+            RECENT_ID -> stringResource(R.string.recently_played)
+            MOST_ID -> stringResource(R.string.most_played)
+            else -> group.name.ifEmpty { stringResource(R.string.favorites) }
+        }
         is OpenGroup.Album -> group.name.ifEmpty { stringResource(R.string.unknown_artist) }
     }
     // The Unknown album holds many artists, so it names none.
@@ -132,6 +143,7 @@ internal fun GroupBar(group: OpenGroup, onBack: () -> Unit) {
         IconButton(onClick = onBack) {
             Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back))
         }
+        if (cover != null) cover()
         Column(Modifier.weight(1f).padding(start = 8.dp)) {
             Text(
                 title,
@@ -166,7 +178,12 @@ internal fun GroupSongList(viewModel: LibraryViewModel, bottom: PaddingValues, o
         return
     }
     // Favorites has its own menu entry for removing.
-    val removeFrom = playlist?.id?.takeIf { it != FAVORITES_ID }
+    val removeFrom = playlist?.id?.takeIf { it > FAVORITES_ID }
+    // Only the user's own playlists have an order to change.
+    if (playlist != null && playlist.id > FAVORITES_ID) {
+        ReorderList(viewModel, playlist.id, songs, bottom, onDetails)
+        return
+    }
     LazyColumn(state = viewModel.groupListState, contentPadding = bottom, modifier = Modifier.fillMaxSize()) {
         items(songs, key = { it.id }, contentType = { "song" }) { song ->
             SongRow(song, viewModel, viewModel::playFromGroup, onDetails, removeFrom)
@@ -205,7 +222,7 @@ internal fun FolderList(viewModel: LibraryViewModel, bottom: PaddingValues, onOp
             items(folders, key = { it.path }, contentType = { "folder" }) { folder ->
                 val root = stringResource(R.string.internal_storage)
                 GroupRow(
-                    name = folder.name,
+                    name = if (folder.path.isEmpty()) root else folder.name,
                     count = folder.songCount.toInt(),
                     path = if (folder.sharesName) folder.path.ifEmpty { root } else null,
                     onClick = { onOpen(OpenGroup.Folder(folder.path, folder.name)) },

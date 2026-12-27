@@ -1,5 +1,6 @@
 package io.github.parsainnerd.musicplayer.ui
 
+import io.github.parsainnerd.musicplayer.AppLanguage
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -76,6 +77,16 @@ internal fun SettingsScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                         Choice(label, theme == viewModel.theme) { viewModel.chooseTheme(theme) }
                     }
                 }
+                Section(R.string.language) {
+                    AppLanguage.entries.forEach { language ->
+                        val label = when (language) {
+                            AppLanguage.SYSTEM -> R.string.theme_system
+                            AppLanguage.ENGLISH -> R.string.language_english
+                            AppLanguage.PERSIAN -> R.string.language_persian
+                        }
+                        Choice(label, language == viewModel.language) { viewModel.chooseLanguage(language) }
+                    }
+                }
                 Section(R.string.default_sort) {
                     SortOrder.entries.forEach { order ->
                         Choice(sortLabel(order), order == viewModel.defaultSort) { viewModel.chooseDefaultSort(order) }
@@ -83,7 +94,7 @@ internal fun SettingsScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                 }
                 Section(R.string.about) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
-                        Text(stringResource(R.string.app_name), fontSize = 17.sp)
+                        Text(stringResource(R.string.title), fontSize = 17.sp)
                         val muted = MaterialTheme.colorScheme.onSurfaceVariant
                         Text(stringResource(R.string.version, BuildConfig.VERSION_NAME), color = muted, fontSize = 13.sp)
                         Text(stringResource(R.string.about_line), color = muted, fontSize = 13.sp)

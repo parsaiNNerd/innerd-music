@@ -12,7 +12,7 @@ fun isDark(theme: AppTheme, systemDark: Boolean): Boolean = when (theme) {
     AppTheme.DARK -> true
 }
 
-/** The two settings, in a small preferences file. */
+/** The settings, in a small preferences file. */
 class Settings(context: Context) {
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -23,6 +23,11 @@ class Settings(context: Context) {
         get() = preferences.getString("theme", null)
             .let { name -> AppTheme.entries.firstOrNull { it.name == name } } ?: AppTheme.SYSTEM
         set(value) = preferences.edit().putString("theme", value.name).apply()
+
+    var language: AppLanguage
+        get() = preferences.getString("language", null)
+            .let { name -> AppLanguage.entries.firstOrNull { it.name == name } } ?: AppLanguage.SYSTEM
+        set(value) = preferences.edit().putString("language", value.name).apply()
 
     var defaultSort: SortOrder
         get() = (preferences.getString("default_sort", null) ?: earlierSort.getString("sort", null))

@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,7 +38,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -85,6 +83,15 @@ fun TracksScreen(viewModel: LibraryViewModel) {
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    // A file from another app opens the player over whatever is shown.
+    LaunchedEffect(viewModel.openPlayer) {
+        if (viewModel.openPlayer) {
+            showSettings = false
+            showQueue = false
+            showPlayer = true
+            viewModel.openPlayer = false
+        }
+    }
     // Changes only when a song is first loaded or the queue is cleared.
     val hasSong by remember { derivedStateOf { viewModel.player.nowPlaying != null } }
     val closeSearch = {
@@ -105,7 +112,12 @@ fun TracksScreen(viewModel: LibraryViewModel) {
             ),
         ) {
             if (group != null) {
-                GroupBar(group, viewModel::closeGroup)
+                val playlistCover: (@Composable () -> Unit)? = if (group is OpenGroup.Playlist) {
+                    { PlaylistCover(viewModel, collageSongs(viewModel.groupSongs.orEmpty()), 52.dp) }
+                } else {
+                    null
+                }
+                GroupBar(group, viewModel::closeGroup, playlistCover)
             } else {
                 if (searching) {
                     SearchBar(viewModel.query, viewModel.tab, viewModel::search, closeSearch)
@@ -178,16 +190,7 @@ fun TracksScreen(viewModel: LibraryViewModel) {
         QueueSheet(viewModel.player, onDismiss = { showQueue = false })
     }
     PlaylistDialogs(viewModel)
-    details?.let { song ->
-        InfoDialog(song.title, { details = null }) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val artist = song.artist.ifBlank { stringResource(R.string.unknown_artist) }
-                Text("${stringResource(R.string.sort_artist)}: $artist")
-                Text("${stringResource(R.string.album)}: ${song.album}")
-                Text("${stringResource(R.string.sort_duration)}: ${formatDuration(song.durationMs)}")
-            }
-        }
-    }
+    details?.let { song -> DetailsDialog(song) { details = null } }
 }
 
 @Composable
@@ -198,7 +201,7 @@ private fun TitleBar(sort: SortOrder?, onSort: (SortOrder) -> Unit, onSearch: ()
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            stringResource(R.string.app_name),
+            stringResource(R.string.title),
             fontSize = 36.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
@@ -339,6 +342,8 @@ internal fun SongRow(
     onDetails: (Song) -> Unit,
     /** The playlist this row is shown in, which it can then be removed from. */
     removeFrom: Long? = null,
+    /** The drag handle of a reorderable list. */
+    handle: (@Composable () -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -365,6 +370,7 @@ internal fun SongRow(
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 8.dp),
             )
+            handle?.invoke()
             Box {
                 IconButton(onClick = { menu = true }) {
                     Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more_options), tint = muted)
@@ -372,6 +378,20 @@ internal fun SongRow(
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     // Read only while the menu is open, so hearts never redraw the list.
                     val favorite = song.id in viewModel.favoriteIds
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.play_next)) },
+                        onClick = {
+                            menu = false
+                            viewModel.playNext(song)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.add_to_queue)) },
+                        onClick = {
+                            menu = false
+                            viewModel.addToQueue(song)
+                        },
+                    )
                     DropdownMenuItem(
                         text = {
                             Text(stringResource(if (favorite) R.string.remove_favorite else R.string.add_favorite))
@@ -429,24 +449,14 @@ internal fun Cover(song: Song?, artwork: ArtworkLoader, size: Dp, shape: Shape) 
     }
 }
 
-@Composable
-private fun InfoDialog(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
-        title = { Text(title) },
-        text = content,
-    )
-}
-
 internal fun formatDuration(milliseconds: Long): String {
     val total = milliseconds / 1000
     val hours = total / 3600
     val minutes = total / 60 % 60
     val seconds = total % 60
     return if (hours > 0) {
-        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        String.format(Locale.getDefault(), "%d:%02d:%02d", hours, minutes, seconds)
     } else {
-        String.format(Locale.US, "%d:%02d", minutes, seconds)
+        String.format(Locale.getDefault(), "%d:%02d", minutes, seconds)
     }
 }

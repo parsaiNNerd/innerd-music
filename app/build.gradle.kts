@@ -43,7 +43,7 @@ android {
         }
     }
 
-    androidResources { localeFilters += "en" }
+    androidResources { localeFilters += listOf("en", "fa") }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -166,4 +166,5 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     implementation("androidx.media3:media3-session:1.11.2")
+    testImplementation("junit:junit:4.13.2")
 }

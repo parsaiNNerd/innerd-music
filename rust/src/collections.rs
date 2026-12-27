@@ -1,11 +1,13 @@
-//! The favorites and playlist calls of [SongLibrary].
+//! The favorites, playlist and play history calls of [SongLibrary].
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 
 use crate::SongLibrary;
+use crate::history::History;
 use crate::normalize::{normalize, sort_key};
-use crate::store::{AddResult, FAVORITES, List, Store, resolve};
+use crate::store::{AddResult, FAVORITES, Store, resolve};
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Playlist {
@@ -15,13 +17,21 @@ pub struct Playlist {
     pub name: String,
     /// Only songs that are in the library now.
     pub song_count: u32,
-    /// The first song, for its cover.
-    pub song_id: Option<i64>,
+    /// Songs for the cover: one, or one of each of up to four albums for a collage.
+    pub cover_ids: Vec<i64>,
 }
+
+/// Ids of the two lists made from the play history.
+pub const RECENT: i64 = -1;
+pub const MOST: i64 = -2;
 
 impl SongLibrary {
     fn store(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn history(&self) -> MutexGuard<'_, History> {
+        self.history.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -32,53 +42,110 @@ impl SongLibrary {
         *self.store() = Store::open(Path::new(&path));
     }
 
-    /// Favorites first, then playlists A to Z, keeping those whose name contains
-    /// `text`. `favorites_label` is the name shown for favorites.
-    pub fn playlists(&self, text: String, favorites_label: String) -> Vec<Playlist> {
-        let needle = normalize(&text);
-        let index = self.read();
-        let store = self.store();
-        let mut shown: Vec<(&List, String)> = store
-            .lists()
-            .iter()
-            .map(|list| {
-                let name = if list.id == FAVORITES {
-                    &favorites_label
-                } else {
-                    &list.name
-                };
-                (list, normalize(name))
-            })
-            .filter(|(_, name)| name.contains(&needle))
-            .collect();
-        shown.sort_by_cached_key(|(list, name)| (list.id != FAVORITES, sort_key(name), list.id));
-        shown
-            .into_iter()
-            .map(|(list, _)| {
-                let songs = resolve(list, &index.lookup, |at| index.song(at));
-                Playlist {
-                    id: list.id,
-                    name: list.name.clone(),
-                    song_count: songs.len() as u32,
-                    song_id: songs.first().map(|m| index.song(m.song).id),
-                }
-            })
-            .collect()
+    /// Loads the play history from the file at `path`.
+    pub fn open_history(&self, path: String) {
+        *self.history() = History::open(Path::new(&path));
     }
 
-    /// Ids of the songs of a playlist (or favorites), in the order they were added.
+    /// Counts a play. False for a song outside the library or when saving fails.
+    pub fn record_play(&self, song_id: i64) -> bool {
+        let index = self.read();
+        index.lookup.position(song_id).is_some_and(|at| {
+            self.history()
+                .record(at, &index.lookup, |at| index.song(at))
+        })
+    }
+
+    /// Favorites, recently played and most played, then playlists A to Z, keeping
+    /// those whose shown name contains `text`.
+    pub fn playlists(
+        &self,
+        text: String,
+        favorites_label: String,
+        recent_label: String,
+        most_label: String,
+    ) -> Vec<Playlist> {
+        let needle = normalize(&text);
+        let index = self.read();
+        let described = |id: i64, name: &str, at: Vec<usize>| {
+            let mut albums = HashSet::new();
+            let mut cover_ids: Vec<i64> = at
+                .iter()
+                .map(|&at| index.song(at))
+                .filter(|s| albums.insert(s.album_art_uri.as_str()))
+                .map(|s| s.id)
+                .take(4)
+                .collect();
+            if cover_ids.len() < 2 {
+                cover_ids.truncate(1);
+            }
+            Playlist {
+                id,
+                name: name.to_owned(),
+                song_count: at.len() as u32,
+                cover_ids,
+            }
+        };
+        let matches = |name: &str| normalize(name).contains(&needle);
+        let mut fixed = Vec::new();
+        let mut own: Vec<(String, Playlist)> = Vec::new();
+        {
+            let store = self.store();
+            for list in store.lists() {
+                let songs = resolve(list, &index.lookup, |at| index.song(at))
+                    .iter()
+                    .map(|m| m.song)
+                    .collect();
+                if list.id == FAVORITES {
+                    if matches(&favorites_label) {
+                        fixed.push(described(FAVORITES, "", songs));
+                    }
+                } else if matches(&list.name) {
+                    let key = sort_key(&normalize(&list.name));
+                    own.push((key, described(list.id, &list.name, songs)));
+                }
+            }
+        }
+        let history = self.history();
+        for (id, label, most) in [(RECENT, &recent_label, false), (MOST, &most_label, true)] {
+            if matches(label) {
+                let songs = history.shown(most, &index.lookup, |at| index.song(at));
+                fixed.push(described(id, "", songs));
+            }
+        }
+        own.sort_by(|a, b| (&a.0, a.1.id).cmp(&(&b.0, b.1.id)));
+        fixed.extend(own.into_iter().map(|(_, playlist)| playlist));
+        fixed
+    }
+
+    /// Ids of the songs of a playlist in its order, or of a smart list.
     pub fn playlist_songs(&self, id: i64) -> Vec<i64> {
         let index = self.read();
-        let store = self.store();
-        store
+        let ids = |at: usize| index.song(at).id;
+        if id == RECENT || id == MOST {
+            return self
+                .history()
+                .shown(id == MOST, &index.lookup, |at| index.song(at))
+                .into_iter()
+                .map(ids)
+                .collect();
+        }
+        self.store()
             .list(id)
             .map(|list| {
                 resolve(list, &index.lookup, |at| index.song(at))
                     .iter()
-                    .map(|m| index.song(m.song).id)
+                    .map(|m| ids(m.song))
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Saves a new order of a user playlist's songs.
+    pub fn reorder_playlist(&self, id: i64, song_ids: Vec<i64>) -> bool {
+        let index = self.read();
+        self.store()
+            .reorder(id, &song_ids, &index.lookup, |at| index.song(at))
     }
 
     pub fn add_to_playlist(&self, id: i64, song_id: i64) -> AddResult {
@@ -159,7 +226,19 @@ mod tests {
     }
 
     fn all(library: &SongLibrary) -> Vec<Playlist> {
-        library.playlists(String::new(), "Favorites".into())
+        search(library, "")
+    }
+
+    fn search(library: &SongLibrary, text: &str) -> Vec<Playlist> {
+        let mut found = library.playlists(
+            text.into(),
+            "Favorites".into(),
+            "Recently played".into(),
+            "Most played".into(),
+        );
+        // The older tests are about saved lists only.
+        found.retain(|p| p.id >= 0);
+        found
     }
 
     #[test]
@@ -218,7 +297,7 @@ mod tests {
     fn searches_playlists_by_name() {
         let library = open(&file("search"), songs());
         library.create_playlist("آهنگ‌های من".into()).unwrap();
-        let find = |text: &str| library.playlists(text.into(), "Favorites".into()).len();
+        let find = |text: &str| search(&library, text).len();
         assert_eq!(find("اهنگهاي"), 1);
         assert_eq!(find("favo"), 1);
         assert_eq!(find("nothing"), 0);
@@ -270,13 +349,13 @@ mod tests {
 
         library.set_songs(songs().split_off(1));
         let shown = &all(&library)[1];
-        assert_eq!((shown.song_count, shown.song_id), (1, Some(2)));
+        assert_eq!((shown.song_count, shown.cover_ids.clone()), (1, vec![2]));
         assert_eq!(library.playlist_songs(id), [2]);
 
         // An id reused by another song does not match.
         library.set_songs(vec![song(1, "unrelated", "new.mp3")]);
         assert_eq!(library.playlist_songs(id), Vec::<i64>::new());
-        assert_eq!(all(&library)[1].song_id, None);
+        assert!(all(&library)[1].cover_ids.is_empty());
 
         library.set_songs(songs());
         assert_eq!(library.playlist_songs(id), [1, 2]);
@@ -325,5 +404,96 @@ mod tests {
         assert_eq!(library.add_to_playlist(FAVORITES, 1), AddResult::Failed);
         assert_eq!(library.create_playlist("p".into()), None);
         assert!(library.playlist_songs(FAVORITES).is_empty());
+    }
+
+    fn played(path: &Path) -> Arc<SongLibrary> {
+        let library = open(path, songs());
+        library.open_history(
+            path.with_file_name("history.txt")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        library
+    }
+
+    #[test]
+    fn history_orders_by_newest_and_by_count_and_persists() {
+        let path = file("history");
+        let library = played(&path);
+        for id in [1, 1, 2, 3, 2] {
+            assert!(library.record_play(id));
+        }
+        assert!(!library.record_play(99));
+        let reopened = played(&path);
+        assert_eq!(reopened.playlist_songs(RECENT), [2, 3, 1]);
+        // 2 and 1 were both played twice; 2 more recently.
+        assert_eq!(reopened.playlist_songs(MOST), [2, 1, 3]);
+    }
+
+    #[test]
+    fn history_follows_a_moved_file() {
+        let path = file("history-moved");
+        let library = played(&path);
+        library.record_play(1);
+        let mut moved = songs();
+        moved[0].id = 70;
+        moved[0].folder_path = "Other".into();
+        library.set_songs(moved);
+        assert_eq!(library.playlist_songs(RECENT), [70]);
+        assert!(library.record_play(70));
+        assert_eq!(library.playlist_songs(MOST), [70]);
+    }
+
+    #[test]
+    fn smart_lists_are_capped_and_listed_after_favorites() {
+        let path = file("history-cap");
+        let library = played(&path);
+        let many: Vec<Song> = (1..=120)
+            .map(|i| song(i, &format!("t{i}"), &format!("{i}.mp3")))
+            .collect();
+        library.set_songs(many);
+        for id in 1..=120 {
+            library.record_play(id);
+        }
+        assert_eq!(library.playlist_songs(RECENT).len(), 100);
+        assert_eq!(library.playlist_songs(RECENT)[0], 120);
+        let ids: Vec<i64> = library
+            .playlists(String::new(), "f".into(), "r".into(), "m".into())
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(ids, [FAVORITES, RECENT, MOST]);
+        assert!(!library.remove_from_playlist(RECENT, 120));
+    }
+
+    #[test]
+    fn reorders_a_playlist_and_keeps_hidden_entries_in_place() {
+        let path = file("reorder");
+        let library = open(&path, songs());
+        let id = library.create_playlist("p".into()).unwrap();
+        for song in [1, 2, 3] {
+            library.add_to_playlist(id, song);
+        }
+        assert!(library.reorder_playlist(id, vec![3, 1, 2]));
+        assert_eq!(open(&path, songs()).playlist_songs(id), [3, 1, 2]);
+        // Song 1, in the middle, is away while the other two are swapped.
+        library.set_songs(songs().split_off(1));
+        assert!(library.reorder_playlist(id, vec![2, 3]));
+        library.set_songs(songs());
+        assert_eq!(library.playlist_songs(id), [2, 1, 3]);
+    }
+
+    #[test]
+    fn refuses_a_wrong_order() {
+        let library = open(&file("wrong-order"), songs());
+        let id = library.create_playlist("p".into()).unwrap();
+        library.add_to_playlist(id, 1);
+        library.add_to_playlist(id, 2);
+        library.add_to_playlist(FAVORITES, 1);
+        for order in [vec![1], vec![1, 1], vec![1, 3]] {
+            assert!(!library.reorder_playlist(id, order));
+        }
+        assert!(!library.reorder_playlist(FAVORITES, vec![1]));
+        assert_eq!(library.playlist_songs(id), [1, 2]);
     }
 }

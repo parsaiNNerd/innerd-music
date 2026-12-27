@@ -112,8 +112,11 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                     IconButton(onClick = onClose) {
                         Icon(painterResource(R.drawable.ic_chevron_down), stringResource(R.string.close_player))
                     }
-                    IconButton(onClick = { showLyrics = true }) {
-                        Icon(painterResource(R.drawable.ic_lyrics), stringResource(R.string.lyrics))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SleepTimerButton(player)
+                        IconButton(onClick = { showLyrics = true }) {
+                            Icon(painterResource(R.drawable.ic_lyrics), stringResource(R.string.lyrics))
+                        }
                     }
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
@@ -189,7 +192,7 @@ private fun Details(viewModel: LibraryViewModel, song: Song?, playing: NowPlayin
         // Padded on both sides, so the text stays centred beside the heart.
         Column(Modifier.fillMaxWidth().padding(horizontal = 36.dp)) { TitleAndArtist(playing) }
         // A song no longer in the library cannot be saved.
-        if (song != null) {
+        if (song != null && song.id >= 0) {
             val favorite = song.id in viewModel.favoriteIds
             IconButton(
                 onClick = { viewModel.setFavorite(song, !favorite) },
@@ -232,7 +235,7 @@ private fun TitleAndArtist(playing: NowPlaying) {
 }
 
 @Composable
-internal fun Controls(player: PlayerConnection, playing: NowPlaying) {
+internal fun Controls(player: PlayerConnection, playing: NowPlaying) = LeftToRight {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,

@@ -1,5 +1,11 @@
 package io.github.parsainnerd.musicplayer.ui
 
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -42,6 +48,21 @@ val LocalDarkTheme = staticCompositionLocalOf { false }
 @Composable
 fun MusicTheme(dark: Boolean, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDarkTheme provides dark) {
-        MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
+        MaterialTheme(colorScheme = if (dark) Dark else Light) {
+            if (LocalLayoutDirection.current == LayoutDirection.Rtl) {
+                // English names in a Persian screen keep their own punctuation order
+                // and still line up on the right.
+                val style = TextStyle(textDirection = TextDirection.Content, textAlign = TextAlign.Right)
+                ProvideTextStyle(style, content)
+            } else {
+                content()
+            }
+        }
     }
+}
+
+/** For media controls, which are not mirrored in right-to-left languages. */
+@Composable
+internal fun LeftToRight(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, content = content)
 }

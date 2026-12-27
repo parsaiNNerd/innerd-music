@@ -1,5 +1,6 @@
 package io.github.parsainnerd.musicplayer
 
+import android.media.MediaMetadataRetriever
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -23,7 +24,7 @@ private const val COLOR_SAMPLE = 32
 class CoverArt(val bitmap: Bitmap, val color: Int)
 
 /** Cover thumbnails with a size-limited memory cache and disk cache, plus the large cover. */
-class ArtworkLoader(context: Context) {
+class ArtworkLoader(private val context: Context) {
     private val resolver = context.contentResolver
     private val directory = File(context.cacheDir, "artwork")
     private val pixels = (56 * context.resources.displayMetrics.density).toInt().coerceAtMost(192)
@@ -45,7 +46,12 @@ class ArtworkLoader(context: Context) {
         if (key in missing) return null
         return withContext(dispatcher) {
             val file = File(directory, "$key.jpg")
-            val bitmap = readDisk(file) ?: decode(song, pixels)?.also { writeDisk(file, it) }
+            // Files from other apps are kept in memory only; their content may change.
+            val bitmap = if (song.id < 0) {
+                decode(song, pixels)
+            } else {
+                readDisk(file) ?: decode(song, pixels)?.also { writeDisk(file, it) }
+            }
             if (bitmap == null) missing += key else memory.put(key, bitmap)
             bitmap
         }
@@ -76,7 +82,9 @@ class ArtworkLoader(context: Context) {
     }
 
     private fun decode(song: Song, size: Int): Bitmap? = try {
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (song.id < 0) {
+            decodeEmbedded(Uri.parse(song.contentUri), size)
+        } else if (Build.VERSION.SDK_INT >= 29) {
             shrink(resolver.loadThumbnail(Uri.parse(song.contentUri), Size(size, size), null), size)
         } else {
             decodeAlbumArt(Uri.parse(song.albumArtUri), size)
@@ -85,6 +93,23 @@ class ArtworkLoader(context: Context) {
         null // No cover: the placeholder stays.
     } catch (_: RuntimeException) {
         null // Damaged or unreadable picture.
+    }
+
+    private fun decodeEmbedded(uri: Uri, size: Int): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val data = retriever.embeddedPicture ?: return null
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+            var sample = 1
+            while (minOf(options.outWidth, options.outHeight) / (sample * 2) >= size) sample *= 2
+            options.inJustDecodeBounds = false
+            options.inSampleSize = sample
+            return BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { shrink(it, size) }
+        } finally {
+            retriever.release()
+        }
     }
 
     private fun decodeAlbumArt(uri: Uri, size: Int): Bitmap? {
