@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,9 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.parsainnerd.musicplayer.AppTheme
 import io.github.parsainnerd.musicplayer.BuildConfig
+import io.github.parsainnerd.musicplayer.LibraryTab
 import io.github.parsainnerd.musicplayer.LibraryViewModel
 import io.github.parsainnerd.musicplayer.R
 import io.github.parsainnerd.musicplayer.core.SortOrder
+import io.github.parsainnerd.musicplayer.visibleTabs
 
 @Composable
 internal fun SettingsScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
@@ -87,6 +91,23 @@ internal fun SettingsScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                         Choice(label, language == viewModel.language) { viewModel.chooseLanguage(language) }
                     }
                 }
+                Section(R.string.shown_tabs) {
+                    val visible = visibleTabs(viewModel.hiddenTabs)
+                    LibraryTab.entries.forEach { tab ->
+                        val label = when (tab) {
+                            LibraryTab.TRACKS -> R.string.tracks
+                            LibraryTab.ARTISTS -> R.string.artists
+                            LibraryTab.FOLDERS -> R.string.folders
+                            LibraryTab.PLAYLISTS -> R.string.playlists
+                            LibraryTab.ALBUMS -> R.string.albums
+                        }
+                        val checked = tab in visible
+                        // The last visible tab cannot be turned off.
+                        Check(label, checked, enabled = !checked || visible.size > 1) {
+                            viewModel.setTabShown(tab, it)
+                        }
+                    }
+                }
                 Section(R.string.default_sort) {
                     SortOrder.entries.forEach { order ->
                         Choice(sortLabel(order), order == viewModel.defaultSort) { viewModel.chooseDefaultSort(order) }
@@ -122,6 +143,22 @@ private fun Section(title: Int, content: @Composable ColumnScope.() -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
     ) {
         Column(Modifier.padding(vertical = 8.dp).selectableGroup(), content = content)
+    }
+}
+
+@Composable
+private fun Check(label: Int, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        Spacer(Modifier.width(16.dp))
+        Text(stringResource(label), fontSize = 17.sp)
     }
 }
 

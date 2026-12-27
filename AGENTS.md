@@ -167,11 +167,46 @@ Equalizer, tag editing, deleting songs and anything online are not on the list.
 
 ## Current status
 
-- Date: 2026-12-27. All features of the list above are code complete. **No APK
-  with them has been built by an AI**; the Android code has never been type
-  checked. Expect possible compile errors on the first CI run.
-- Next step: **Parsa decides**. First push, let CI build, fix errors, then run
-  the phone checklists on the Xiaomi 14T.
+- Date: 2026-12-27. **Playback bug fixed in code** and a tab visibility setting
+  added. No AI has built this APK or run it on a phone.
+- Next step: push, let CI build, and test tap-to-play on the Xiaomi 14T.
+
+### Bug: tapping a song did nothing (after sleep timer + all-five update)
+- Root cause: `PlaybackService.SessionCallback.onConnect` (added with the sleep
+  timer) built its result from `super.onConnect()`. In Media3 1.11.2 that is a
+  placeholder with **empty** commands which only tells the library to call
+  `onConnectAsync`. The app's controller connected with no player commands, so
+  `setMediaItems`, `prepare` and `play` returned silently. The notification
+  controller had no commands either.
+- Fix: override `onConnectAsync`; own app gets `DEFAULT_PLAYER_COMMANDS` and
+  `DEFAULT_SESSION_COMMANDS` plus the two app commands. **Never build on
+  `super.onConnect`.**
+- Failures now show a message: command not available, connection failed, song
+  missing from its list, session command failed, player error. A dropped
+  connection is discarded so the next tap reconnects.
+
+### Tabs setting
+- Settings > Shown tabs: a checkbox per tab; the last one is disabled. Stored as
+  `hidden_tabs`; logic in `Tabs.kt`. A hidden current tab moves to the first
+  visible one. Queue, playback and external files do not depend on tabs.
+
+### Tested for this fix (on Linux, without the Android SDK)
+- Root cause checked by reading the Media3 1.11.2 source (`MediaSession`,
+  `MediaSessionImpl`, `MediaControllerImplBase`), not by running it.
+- Unit tests for tabs, sleep timer, play counter, shuffle insert and language
+  passed (kotlinc and JUnit 4.13.2, not through Gradle). `cargo test`: 54 passed.
+- All Kotlin files parse; XML parses.
+- No unit test covers the session callback itself: it needs Android classes.
+
+### NOT tested for this fix
+Gradle build, Android type check, and everything on a phone.
+
+### Phone checklist for this fix
+Tap a song in Tracks, an artist, folder, album, playlist, Favorites, Recently
+and Most played (mini-player, sound, queue is that list); notification and lock
+screen buttons; Play next and Add to queue; sleep timer off, set and cancelled;
+a file from another app; English and Persian; hide tabs, including the open
+one, try the last one, restart.
 
 ### Persian (this step)
 - `values-fa/strings.xml`; `localeFilters` keeps `en` and `fa`. Settings >
@@ -494,3 +529,5 @@ headphones, calls, deny notifications, last row above the mini-player.
 - 2026-12-27: Persian language with right-to-left layout; Recently and Most
   played; Play next and Add to queue; drag to reorder playlists, with covers;
   open audio files from other apps; full song details; a website.
+- 2026-12-27: Fixed: tapping a song did nothing. Playback problems now show a
+  message. New in Settings: choose which tabs are shown.

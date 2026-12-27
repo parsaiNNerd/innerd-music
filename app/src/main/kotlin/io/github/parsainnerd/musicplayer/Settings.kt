@@ -29,6 +29,11 @@ class Settings(context: Context) {
             .let { name -> AppLanguage.entries.firstOrNull { it.name == name } } ?: AppLanguage.SYSTEM
         set(value) = preferences.edit().putString("language", value.name).apply()
 
+    /** Names of the tabs turned off; a copy, as the stored set must not be changed. */
+    var hiddenTabs: Set<String>
+        get() = preferences.getStringSet("hidden_tabs", null)?.toSet() ?: emptySet()
+        set(value) = preferences.edit().putStringSet("hidden_tabs", value).apply()
+
     var defaultSort: SortOrder
         get() = (preferences.getString("default_sort", null) ?: earlierSort.getString("sort", null))
             .let { name -> SortOrder.entries.firstOrNull { it.name == name } } ?: SortOrder.TITLE

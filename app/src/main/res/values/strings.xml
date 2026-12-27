@@ -110,4 +110,6 @@
     <string name="hertz">%1$d Hz</string>
     <string name="language_english" translatable="false">English</string>
     <string name="language_persian" translatable="false">فارسی</string>
+    <string name="playback_failed">Couldn’t start playback</string>
+    <string name="shown_tabs">Shown tabs</string>
 </resources>

@@ -1,8 +1,5 @@
 package io.github.parsainnerd.musicplayer
 
-/** The tabs under the title. */
-enum class LibraryTab { TRACKS, ARTISTS, FOLDERS, PLAYLISTS, ALBUMS }
-
 /** The id the Rust core gives the favorites list. */
 const val FAVORITES_ID = 0L
 

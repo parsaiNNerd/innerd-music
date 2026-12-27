@@ -41,6 +41,9 @@ import kotlinx.coroutines.withContext
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("library", Context.MODE_PRIVATE)
+    private val settings = Settings(application)
+    var hiddenTabs by mutableStateOf(settings.hiddenTabs)
+        private set
     // First used off the main thread, when the songs are indexed.
     private val library by lazy { MusicCore.library(application) }
     // Songs handed over by other apps; they are not in the library.
@@ -81,7 +84,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         private set
 
     var tab by mutableStateOf(
-        LibraryTab.entries.firstOrNull { it.name == preferences.getString("tab", null) } ?: LibraryTab.TRACKS,
+        tabToShow(
+            LibraryTab.entries.firstOrNull { it.name == preferences.getString("tab", null) } ?: LibraryTab.TRACKS,
+            visibleTabs(hiddenTabs),
+        ),
     )
         private set
 
@@ -112,7 +118,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         private set
     var query by mutableStateOf("")
         private set
-    private val settings = Settings(application)
     var theme by mutableStateOf(settings.theme)
         private set
     var language by mutableStateOf(settings.language)
@@ -166,6 +171,18 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (query.isNotEmpty()) search("")
         tab = selected
         preferences.edit().putString("tab", selected.name).apply()
+    }
+
+    fun setTabShown(changed: LibraryTab, shown: Boolean) {
+        hiddenTabs = withTabShown(hiddenTabs, changed, shown)
+        settings.hiddenTabs = hiddenTabs
+        val next = tabToShow(tab, visibleTabs(hiddenTabs))
+        if (next != tab) {
+            closeGroup()
+            selectTab(next)
+            // Its search text may have filtered the list while another tab was open.
+            search("")
+        }
     }
 
     fun open(group: OpenGroup) {
@@ -296,7 +313,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val (items, index) = withContext(Dispatchers.Default) {
                 shown.map { it.toMediaItem(unknown) } to shown.indexOfFirst { it.id == song.id }
             }
-            if (index >= 0) player.play(items, index)
+            if (index >= 0) player.play(items, index) else toast(R.string.playback_failed)
         }
     }
 
@@ -561,7 +578,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     // After every property, which these use.
     init {
-        player.onError = { toast(R.string.cannot_play) }
+        player.onError = { toast(it) }
         viewModelScope.launch {
             MusicCore.history.drop(1).collect {
                 refreshPlaylists()

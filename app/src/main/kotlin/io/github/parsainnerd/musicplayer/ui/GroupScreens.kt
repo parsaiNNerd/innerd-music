@@ -59,12 +59,12 @@ import io.github.parsainnerd.musicplayer.core.Song
 
 /** Scrolls sideways when the labels do not fit; the selected tab is kept in view. */
 @Composable
-internal fun TabRow(selected: LibraryTab, onSelect: (LibraryTab) -> Unit) {
+internal fun TabRow(tabs: List<LibraryTab>, selected: LibraryTab, onSelect: (LibraryTab) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
         // With room to spare, the tabs share the width evenly.
-        val slot = maxWidth / LibraryTab.entries.size
+        val slot = maxWidth / tabs.size
         Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup()) {
-            LibraryTab.entries.forEach { tab ->
+            tabs.forEach { tab ->
                 val active = tab == selected
                 val label = when (tab) {
                     LibraryTab.TRACKS -> R.string.tracks
@@ -73,7 +73,8 @@ internal fun TabRow(selected: LibraryTab, onSelect: (LibraryTab) -> Unit) {
                     LibraryTab.PLAYLISTS -> R.string.playlists
                     LibraryTab.ALBUMS -> R.string.albums
                 }
-                val view = remember { BringIntoViewRequester() }
+                // Remembered per tab, as hiding one moves the others.
+                val view = remember(tab) { BringIntoViewRequester() }
                 LaunchedEffect(active, slot) {
                     if (active) {
                         // Positions are known only after the first layout.

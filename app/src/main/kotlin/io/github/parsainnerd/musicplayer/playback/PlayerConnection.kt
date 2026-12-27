@@ -22,6 +22,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.parsainnerd.musicplayer.core.Song
@@ -95,8 +96,8 @@ class PlayerConnection(private val context: Context) : Player.Listener {
         private set
     val isConnected get() = controller != null
 
-    /** Told when a file cannot be played. */
-    var onError: () -> Unit = {}
+    /** Told, with a message, when something could not be played or done. */
+    var onError: (Int) -> Unit = {}
 
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -110,6 +111,15 @@ class PlayerConnection(private val context: Context) : Player.Listener {
                 override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
                     sleep = extras.toSleepState()
                 }
+
+                // A dead connection would swallow every tap; the next one reconnects.
+                override fun onDisconnected(controller: MediaController) {
+                    if (this@PlayerConnection.controller === controller) {
+                        disconnect()
+                        nowPlaying = null
+                        queue = emptyList()
+                    }
+                }
             })
             .buildAsync()
         future = connecting
@@ -122,6 +132,8 @@ class PlayerConnection(private val context: Context) : Player.Listener {
                     } catch (error: Exception) {
                         Log.e("Music", "Could not connect to playback", error)
                         future = null
+                        if (pending != null) onError(R.string.playback_failed)
+                        pending = null
                     }
                 }
             },
@@ -161,6 +173,14 @@ class PlayerConnection(private val context: Context) : Player.Listener {
     }
 
     fun play(items: List<MediaItem>, index: Int) = withController {
+        // The controller silently ignores what it is not allowed to do, so ask first.
+        if (!it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) ||
+            !it.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)
+        ) {
+            Log.e("Music", "Playback commands are not available")
+            onError(R.string.playback_failed)
+            return@withController
+        }
         it.setMediaItems(items, index, 0L)
         it.prepare()
         it.play()
@@ -169,10 +189,28 @@ class PlayerConnection(private val context: Context) : Player.Listener {
     /** Puts [song] after the current one, or at the end. An empty queue starts it. */
     fun enqueue(song: Song, unknownArtist: String, next: Boolean) = withController {
         val args = song.toArgs(unknownArtist).apply { putBoolean(QUEUE_NEXT, next) }
-        it.sendCustomCommand(SessionCommand(QUEUE_COMMAND, Bundle.EMPTY), args)
+        send(it, QUEUE_COMMAND, args)
     }
 
-    override fun onPlayerError(error: PlaybackException) = onError()
+    override fun onPlayerError(error: PlaybackException) = onError(R.string.cannot_play)
+
+    /** A session command whose failure is reported. */
+    private fun send(to: MediaController, action: String, args: Bundle) {
+        val result = to.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args)
+        val main = Handler(Looper.getMainLooper())
+        result.addListener(
+            {
+                val done = try {
+                    result.get().resultCode == SessionResult.RESULT_SUCCESS
+                } catch (error: Exception) {
+                    Log.e("Music", "Session command failed", error)
+                    false
+                }
+                if (!done) onError(R.string.playback_failed)
+            },
+            { main.post(it) },
+        )
+    }
 
     fun playPause() = withController { Util.handlePlayPauseButtonAction(it) }
 
@@ -183,7 +221,7 @@ class PlayerConnection(private val context: Context) : Player.Listener {
     /** [choice] is minutes, [SLEEP_OFF] or [SLEEP_END_OF_SONG]. */
     fun setSleepTimer(choice: Int) = withController {
         val args = Bundle().apply { putInt(SLEEP_CHOICE, choice) }
-        it.sendCustomCommand(SessionCommand(SLEEP_COMMAND, Bundle.EMPTY), args)
+        send(it, SLEEP_COMMAND, args)
     }
 
     /** The playback position, or null while not connected. */

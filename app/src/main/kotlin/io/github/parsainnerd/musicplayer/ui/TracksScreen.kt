@@ -71,6 +71,7 @@ import io.github.parsainnerd.musicplayer.LibraryTab
 import io.github.parsainnerd.musicplayer.LibraryViewModel
 import io.github.parsainnerd.musicplayer.OpenGroup
 import io.github.parsainnerd.musicplayer.R
+import io.github.parsainnerd.musicplayer.visibleTabs
 import io.github.parsainnerd.musicplayer.core.Song
 import io.github.parsainnerd.musicplayer.core.SortOrder
 import java.util.Locale
@@ -129,7 +130,7 @@ fun TracksScreen(viewModel: LibraryViewModel) {
                         showSettings = true
                     }
                 }
-                TabRow(viewModel.tab) { selected ->
+                TabRow(visibleTabs(viewModel.hiddenTabs), viewModel.tab) { selected ->
                     searching = false
                     focusManager.clearFocus()
                     viewModel.selectTab(selected)

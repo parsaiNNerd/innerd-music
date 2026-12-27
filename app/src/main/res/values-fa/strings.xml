@@ -107,4 +107,6 @@
     <string name="path">محل فایل</string>
     <string name="kbps">%1$d کیلوبیت بر ثانیه</string>
     <string name="hertz">%1$d هرتز</string>
+    <string name="playback_failed">پخش آغاز نشد</string>
+    <string name="shown_tabs">زبانه‌های نمایش‌داده‌شده</string>
 </resources>

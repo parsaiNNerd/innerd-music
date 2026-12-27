@@ -165,19 +165,22 @@ class PlaybackService : MediaSessionService() {
     }
 
     private inner class SessionCallback : MediaSession.Callback {
-        override fun onConnect(
+        // Never build on super.onConnect: in Media3 1.11 it is a placeholder with no
+        // commands at all, so every play request would be ignored without an error.
+        override fun onConnectAsync(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
-        ): MediaSession.ConnectionResult {
-            val result = super.onConnect(session, controller)
-            // Only this app may set the timer.
-            if (!result.isAccepted || controller.packageName != packageName) return result
-            return MediaSession.ConnectionResult.accept(
-                result.availableSessionCommands.buildUpon()
-                    .add(SessionCommand(SLEEP_COMMAND, Bundle.EMPTY))
-                    .add(SessionCommand(QUEUE_COMMAND, Bundle.EMPTY))
-                    .build(),
-                result.availablePlayerCommands,
+        ): ListenableFuture<MediaSession.ConnectionResult> {
+            // Other apps and the system keep Media3's own defaults.
+            if (controller.packageName != packageName) return super.onConnectAsync(session, controller)
+            return Futures.immediateFuture(
+                MediaSession.ConnectionResult.accept(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                        .add(SessionCommand(SLEEP_COMMAND, Bundle.EMPTY))
+                        .add(SessionCommand(QUEUE_COMMAND, Bundle.EMPTY))
+                        .build(),
+                    MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS,
+                ),
             )
         }
 
