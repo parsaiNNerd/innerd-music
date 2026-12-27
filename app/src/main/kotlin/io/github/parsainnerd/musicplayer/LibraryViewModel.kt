@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.parsainnerd.musicplayer.core.AddResult
+import io.github.parsainnerd.musicplayer.core.AlbumGroup
 import io.github.parsainnerd.musicplayer.core.ArtistGroup
 import io.github.parsainnerd.musicplayer.core.FolderGroup
 import io.github.parsainnerd.musicplayer.core.Playlist
@@ -59,12 +60,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var queryJob: Job? = null
     private var artistsJob: Job? = null
     private var foldersJob: Job? = null
+    private var albumsJob: Job? = null
     private var groupJob: Job? = null
     private var changeJob: Job? = null
     private var shownFor: Pair<String, SortOrder>? = null
     private var artistsShownFor = ""
     private var foldersShownFor = ""
     private var playlistsShownFor = ""
+    private var albumsShownFor = ""
 
     val artwork = ArtworkLoader(application)
     val player = PlayerConnection(application)
@@ -72,6 +75,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val listState = LazyListState()
     val artistListState = LazyListState()
     val folderListState = LazyListState()
+    val albumListState = LazyListState()
     var groupListState = LazyListState()
         private set
 
@@ -84,6 +88,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     var artists by mutableStateOf<List<ArtistGroup>?>(null)
         private set
     var folders by mutableStateOf<List<FolderGroup>?>(null)
+        private set
+    var albums by mutableStateOf<List<AlbumGroup>?>(null)
         private set
     val playlistListState = LazyListState()
     var playlists by mutableStateOf<List<Playlist>?>(null)
@@ -142,6 +148,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             LibraryTab.ARTISTS -> refreshArtists()
             LibraryTab.FOLDERS -> refreshFolders()
             LibraryTab.PLAYLISTS -> refreshPlaylists()
+            LibraryTab.ALBUMS -> refreshAlbums()
         }
     }
 
@@ -186,7 +193,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     /** Plays [song] with the list as shown (search and sort order) as the queue. */
     fun play(song: Song) = play(song, songs)
 
-    /** Plays [song] with the songs of the open artist or folder as the queue. */
+    /** Plays [song] with the songs of the open group as the queue. */
     fun playFromGroup(song: Song) = play(song, groupSongs.orEmpty())
 
     private fun play(song: Song, shown: List<Song>) {
@@ -342,6 +349,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 refresh()
                 refreshArtists()
                 refreshFolders()
+                refreshAlbums()
                 refreshGroup()
             } catch (error: CancellationException) {
                 throw error
@@ -350,6 +358,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 loading = false
                 if (artists == null) artists = emptyList()
                 if (folders == null) folders = emptyList()
+                if (albums == null) albums = emptyList()
                 if (playlists == null) playlists = emptyList()
             }
         }
@@ -398,6 +407,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun refreshAlbums() {
+        if (!indexed) return
+        albumsJob?.cancel()
+        albumsJob = viewModelScope.launch {
+            val text = if (tab == LibraryTab.ALBUMS) query else ""
+            val unknown = getApplication<Application>().getString(R.string.unknown_artist)
+            val result = withContext(Dispatchers.Default) { library.albums(text, unknown) }
+            if (albumsShownFor != text) albumListState.requestScrollToItem(0)
+            albumsShownFor = text
+            albums = result
+        }
+    }
+
     private fun refreshFavorites() {
         if (!indexed) return
         favoritesJob?.cancel()
@@ -432,9 +454,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     is OpenGroup.Artist -> library.artistSongs(group.key)
                     is OpenGroup.Folder -> library.folderSongs(group.path)
                     is OpenGroup.Playlist -> library.playlistSongs(group.id)
+                    is OpenGroup.Album -> library.albumSongs(group.key)
                 }.mapNotNull(byId::get)
             }
-            // The artist or folder may be gone after a media scan. A playlist may be empty.
+            // The artist, folder or album may be gone after a media scan. A playlist may be empty.
             if (result.isEmpty() && group !is OpenGroup.Playlist) closeGroup() else groupSongs = result
         }
     }

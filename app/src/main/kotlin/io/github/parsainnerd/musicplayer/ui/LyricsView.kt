@@ -1,5 +1,6 @@
 package io.github.parsainnerd.musicplayer.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -25,10 +26,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -89,7 +92,12 @@ internal fun ColumnScope.LyricsView(
             )
         }
     }
-    Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
+    // A tap returns to the cover. Scrolling consumes the gesture, so it is not a tap.
+    val close by rememberUpdatedState(onClose)
+    Box(
+        Modifier.fillMaxWidth().weight(1f).pointerInput(Unit) { detectTapGestures { close() } },
+        Alignment.Center,
+    ) {
         val lines = current?.lyrics?.lines
         when {
             // A song that is not in the library has no file to read.

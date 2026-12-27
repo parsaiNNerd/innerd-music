@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
 
 pub use collections::Playlist;
 use groups::Groups;
-pub use groups::{ArtistGroup, FolderGroup};
+pub use groups::{AlbumGroup, ArtistGroup, FolderGroup};
 pub use lyrics::{LyricLine, Lyrics, read_lyrics};
 use normalize::{normalize, sort_key};
 pub use store::AddResult;
@@ -37,6 +37,8 @@ pub struct Song {
     pub folder_path: String,
     /// With the folder, how a saved song is found again after a rescan.
     pub file_name: String,
+    /// As MediaStore gives it (disc * 1000 + track); 0 when unknown.
+    pub track: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -122,11 +124,10 @@ impl Index {
                 .then_with(|| tie(a, b))
         });
 
-        let groups = Groups::build(
-            by_title
-                .iter()
-                .map(|&i| (&entries[i].song, entries[i].artist.as_str())),
-        );
+        let groups = Groups::build(by_title.iter().map(|&i| {
+            let e = &entries[i];
+            (&e.song, e.artist.as_str(), e.album.as_str())
+        }));
 
         let lookup = Lookup::build(entries.iter().map(|e| &e.song));
 
@@ -211,6 +212,16 @@ impl SongLibrary {
         self.read().groups.folders(&text)
     }
 
+    /// Albums whose name or artist contains `text`, A to Z, songs without an album last.
+    pub fn albums(&self, text: String, unknown_label: String) -> Vec<AlbumGroup> {
+        self.read().groups.albums(&text, &unknown_label)
+    }
+
+    /// Ids of the songs of the album with this `key`, by track number, then title.
+    pub fn album_songs(&self, key: String) -> Vec<i64> {
+        self.read().groups.album_songs(&key)
+    }
+
     /// Ids of the songs of the artist with this `key`, by title.
     pub fn artist_songs(&self, key: String) -> Vec<i64> {
         self.read().groups.artist_songs(&key)
@@ -239,6 +250,7 @@ mod tests {
             folder_name: "Music".into(),
             folder_path: "Music".into(),
             file_name: format!("{id}.mp3"),
+            track: 0,
         }
     }
 
@@ -415,10 +427,108 @@ mod tests {
         assert!(library.folder_songs("Music".into()).is_empty());
     }
 
+    fn on_album(id: i64, title: &str, artist: &str, album: &str, track: u32) -> Song {
+        Song {
+            track,
+            ..song(id, title, artist, album, 1, 1)
+        }
+    }
+
+    fn albums_library() -> Arc<SongLibrary> {
+        let library = SongLibrary::new();
+        library.set_songs(vec![
+            on_album(1, "a", "Zed", "Hits", 0),
+            on_album(2, "b", "amy", "Hits", 2),
+            on_album(3, "c", "amy", "hits", 1),
+            on_album(4, "d", "", "", 0),
+            on_album(5, "e", "Zed", "<unknown>", 0),
+            on_album(6, "f", "علي كريمي", "پاییز", 0),
+            on_album(7, "g", "علی کریمی", "پاییز", 0),
+            on_album(8, "h", "amy", "Blue", 0),
+        ]);
+        library
+    }
+
+    fn album_rows(text: &str) -> Vec<(String, String, u32, i64)> {
+        albums_library()
+            .albums(text.into(), "Unknown".into())
+            .into_iter()
+            .map(|a| (a.name, a.artist, a.song_count, a.song_id))
+            .collect()
+    }
+
+    fn row(name: &str, artist: &str, count: u32, id: i64) -> (String, String, u32, i64) {
+        (name.into(), artist.into(), count, id)
+    }
+
+    #[test]
+    fn groups_albums_by_name_and_artist_with_unknown_last() {
+        assert_eq!(
+            album_rows(""),
+            [
+                row("Blue", "amy", 1, 8),
+                row("Hits", "amy", 2, 3),
+                row("Hits", "Zed", 1, 1),
+                row("پاییز", "علي كريمي", 2, 6),
+                row("", "", 2, 4),
+            ]
+        );
+    }
+
+    #[test]
+    fn searches_albums_by_name_and_artist() {
+        assert_eq!(album_rows("HIT").len(), 2);
+        assert_eq!(album_rows("zed"), [row("Hits", "Zed", 1, 1)]);
+        assert_eq!(album_rows("كريمي")[0].2, 2);
+        assert_eq!(album_rows("پاييز").len(), 1);
+        assert_eq!(album_rows("unkn"), [row("", "", 2, 4)]);
+        assert!(album_rows("nobody").is_empty());
+    }
+
+    #[test]
+    fn orders_album_songs_by_disc_and_track_then_title() {
+        let library = SongLibrary::new();
+        library.set_songs(vec![
+            on_album(1, "a", "x", "y", 0),
+            on_album(2, "b", "x", "y", 2001),
+            on_album(3, "c", "x", "y", 2),
+            on_album(4, "d", "x", "y", 1001),
+            on_album(5, "0", "x", "y", 0),
+        ]);
+        let albums = library.albums(String::new(), "Unknown".into());
+        assert_eq!(albums[0].song_id, 4);
+        assert_eq!(library.album_songs(albums[0].key.clone()), [4, 3, 2, 5, 1]);
+        assert!(library.album_songs("missing".into()).is_empty());
+    }
+
+    #[test]
+    fn treats_standard_folder_names_as_no_album() {
+        let in_folder = |id: i64, album: &str, path: &str| Song {
+            album: album.into(),
+            ..placed(id, "t", "x", path)
+        };
+        let library = SongLibrary::new();
+        library.set_songs(vec![
+            in_folder(1, "Download", "Download"),
+            in_folder(2, "Music", "1A2B-3C4D/Music"),
+            in_folder(3, "0", ""),
+            in_folder(4, "Abbey Road", "Music/Abbey Road"),
+            in_folder(5, "Music", "Stuff/Old/Music"),
+        ]);
+        let albums = library.albums(String::new(), "Unknown".into());
+        let names: Vec<(&str, u32)> = albums
+            .iter()
+            .map(|a| (a.name.as_str(), a.song_count))
+            .collect();
+        assert_eq!(names, [("Abbey Road", 1), ("Music", 1), ("", 3)]);
+        assert_eq!(library.album_songs(String::new()), [1, 2, 3]);
+    }
+
     #[test]
     fn empty_library_has_no_groups() {
         let library = SongLibrary::new();
         assert!(library.artists(String::new(), "Unknown".into()).is_empty());
         assert!(library.folders(String::new()).is_empty());
+        assert!(library.albums(String::new(), "Unknown".into()).is_empty());
     }
 }

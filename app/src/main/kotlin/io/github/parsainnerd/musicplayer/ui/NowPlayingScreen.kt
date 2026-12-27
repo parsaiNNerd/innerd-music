@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +48,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,12 +119,16 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                 BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                     if (maxWidth > maxHeight) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            LargeCover(art, Modifier.weight(1f).padding(16.dp))
+                            LargeCover(art, { showLyrics = true }, Modifier.weight(1f).padding(16.dp))
                             Column(Modifier.weight(1f)) { Details(viewModel, song, playing) }
                         }
                     } else {
                         Column {
-                            LargeCover(art, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp))
+                            LargeCover(
+                                art,
+                                { showLyrics = true },
+                                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp),
+                            )
                             Details(viewModel, song, playing)
                             Spacer(Modifier.height(24.dp))
                         }
@@ -134,14 +140,16 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
 }
 
 @Composable
-private fun LargeCover(art: CoverArt?, modifier: Modifier) {
+private fun LargeCover(art: CoverArt?, onTap: () -> Unit, modifier: Modifier) {
     val image = remember(art) { art?.bitmap?.asImageBitmap() }
     Box(modifier, Alignment.Center) {
         Box(
             Modifier
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                // A drag past the touch slop cancels the tap, so swipe-down still closes.
+                .clickable(onClickLabel = stringResource(R.string.show_lyrics), role = Role.Button, onClick = onTap),
             Alignment.Center,
         ) {
             if (image == null) {
@@ -153,6 +161,22 @@ private fun LargeCover(art: CoverArt?, modifier: Modifier) {
                 )
             } else {
                 Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            // A small mark that the cover can be tapped for lyrics.
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(14.dp)
+                    .size(32.dp)
+                    .background(Color.Black.copy(alpha = 0.4f), CircleShape),
+                Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_lyrics),
+                    null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

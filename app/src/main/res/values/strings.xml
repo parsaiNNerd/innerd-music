@@ -78,4 +78,8 @@
     <string name="theme_dark">Dark</string>
     <string name="default_sort">Default sort order</string>
     <string name="about_line">A simple offline player for the music on your phone.</string>
+    <string name="albums">Albums</string>
+    <string name="search_hint_albums">Album or artist</string>
+    <string name="no_albums">No albums found</string>
+    <string name="show_lyrics">Show lyrics</string>
 </resources>

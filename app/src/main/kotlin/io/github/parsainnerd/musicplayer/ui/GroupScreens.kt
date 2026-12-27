@@ -2,8 +2,10 @@ package io.github.parsainnerd.musicplayer.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,8 +17,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +34,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,57 +55,76 @@ import io.github.parsainnerd.musicplayer.OpenGroup
 import io.github.parsainnerd.musicplayer.R
 import io.github.parsainnerd.musicplayer.core.Song
 
+/** Scrolls sideways when the labels do not fit; the selected tab is kept in view. */
 @Composable
 internal fun TabRow(selected: LibraryTab, onSelect: (LibraryTab) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp).selectableGroup()) {
-        LibraryTab.entries.forEach { tab ->
-            val active = tab == selected
-            val label = when (tab) {
-                LibraryTab.TRACKS -> R.string.tracks
-                LibraryTab.ARTISTS -> R.string.artists
-                LibraryTab.FOLDERS -> R.string.folders
-                LibraryTab.PLAYLISTS -> R.string.playlists
-            }
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab) })
-                    .padding(vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    stringResource(label),
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    color = if (active) {
-                        MaterialTheme.colorScheme.onBackground
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                Spacer(Modifier.height(6.dp))
-                Box(
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
+        // With room to spare, the tabs share the width evenly.
+        val slot = maxWidth / LibraryTab.entries.size
+        Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup()) {
+            LibraryTab.entries.forEach { tab ->
+                val active = tab == selected
+                val label = when (tab) {
+                    LibraryTab.TRACKS -> R.string.tracks
+                    LibraryTab.ARTISTS -> R.string.artists
+                    LibraryTab.FOLDERS -> R.string.folders
+                    LibraryTab.PLAYLISTS -> R.string.playlists
+                    LibraryTab.ALBUMS -> R.string.albums
+                }
+                val view = remember { BringIntoViewRequester() }
+                LaunchedEffect(active, slot) {
+                    if (active) {
+                        // Positions are known only after the first layout.
+                        withFrameNanos {}
+                        view.bringIntoView()
+                    }
+                }
+                Column(
                     Modifier
-                        .width(32.dp)
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent),
-                )
+                        .bringIntoViewRequester(view)
+                        .widthIn(min = slot)
+                        .clip(RoundedCornerShape(12.dp))
+                        .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab) })
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        stringResource(label),
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        color = if (active) {
+                            MaterialTheme.colorScheme.onBackground
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        Modifier
+                            .width(32.dp)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent),
+                    )
+                }
             }
         }
     }
 }
 
-/** Title and back button of an open artist or folder. */
+/** Title and back button of an open group; an album also shows its artist. */
 @Composable
 internal fun GroupBar(group: OpenGroup, onBack: () -> Unit) {
     val title = when (group) {
         is OpenGroup.Artist -> group.name.ifEmpty { stringResource(R.string.unknown_artist) }
         is OpenGroup.Folder -> group.name
         is OpenGroup.Playlist -> group.name.ifEmpty { stringResource(R.string.favorites) }
+        is OpenGroup.Album -> group.name.ifEmpty { stringResource(R.string.unknown_artist) }
     }
+    // The Unknown album holds many artists, so it names none.
+    val subtitle = (group as? OpenGroup.Album)?.takeIf { it.name.isNotEmpty() }
+        ?.let { it.artist.ifEmpty { stringResource(R.string.unknown_artist) } }
     Row(
         Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 20.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -104,14 +132,24 @@ internal fun GroupBar(group: OpenGroup, onBack: () -> Unit) {
         IconButton(onClick = onBack) {
             Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back))
         }
-        Text(
-            title,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = 8.dp),
-        )
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(
+                title,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -192,12 +230,36 @@ internal fun FolderList(viewModel: LibraryViewModel, bottom: PaddingValues, onOp
 }
 
 @Composable
+internal fun AlbumList(viewModel: LibraryViewModel, bottom: PaddingValues, onOpen: (OpenGroup) -> Unit) {
+    val albums = viewModel.albums
+    when {
+        albums == null -> Loading()
+        albums.isEmpty() -> Empty(if (viewModel.query.isBlank()) R.string.no_albums else R.string.no_results, bottom)
+        else -> LazyColumn(state = viewModel.albumListState, contentPadding = bottom, modifier = Modifier.fillMaxSize()) {
+            items(albums, key = { it.key }, contentType = { "album" }) { album ->
+                val unknown = stringResource(R.string.unknown_artist)
+                GroupRow(
+                    name = album.name.ifEmpty { unknown },
+                    subtitle = if (album.name.isEmpty()) null else album.artist.ifEmpty { unknown },
+                    count = album.songCount.toInt(),
+                    path = null,
+                    onClick = { onOpen(OpenGroup.Album(album.key, album.name, album.artist)) },
+                ) {
+                    Cover(viewModel.songFor(album.songId), viewModel.artwork, 52.dp, RoundedCornerShape(14.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun GroupRow(
     name: String,
     count: Int,
     path: String?,
     onClick: () -> Unit,
     trailing: @Composable () -> Unit = {},
+    subtitle: String? = null,
     image: @Composable () -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -214,6 +276,9 @@ internal fun GroupRow(
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                 Text(name, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) {
+                    Text(subtitle, color = muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 Text(songCount(count), color = muted, fontSize = 13.sp)
                 if (path != null) {
                     Text(path, color = muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -130,6 +130,7 @@ mod tests {
             folder_name: "Music".into(),
             folder_path: "Music".into(),
             file_name: file.into(),
+            track: 0,
         }
     }
 

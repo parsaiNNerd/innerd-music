@@ -142,6 +142,7 @@ fun TracksScreen(viewModel: LibraryViewModel) {
                     viewModel.tab == LibraryTab.TRACKS -> SongList(viewModel, searching, bottom, onDetails)
                     viewModel.tab == LibraryTab.ARTISTS -> ArtistList(viewModel, bottom, open)
                     viewModel.tab == LibraryTab.FOLDERS -> FolderList(viewModel, bottom, open)
+                    viewModel.tab == LibraryTab.ALBUMS -> AlbumList(viewModel, bottom, open)
                     else -> PlaylistList(viewModel, bottom, open)
                 }
             }
@@ -271,6 +272,7 @@ private fun SearchBar(query: String, tab: LibraryTab, onQuery: (String) -> Unit,
                     LibraryTab.ARTISTS -> R.string.search_hint_artists
                     LibraryTab.FOLDERS -> R.string.search_hint_folders
                     LibraryTab.PLAYLISTS -> R.string.search_hint_playlists
+                    LibraryTab.ALBUMS -> R.string.search_hint_albums
                 }
                 Text(stringResource(hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

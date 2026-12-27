@@ -54,7 +54,16 @@ iNNerd Files (innerd-files), following all the same rules.
 4. Settings page: done in code.
 
 These replace the "later, only if Parsa asks" note above for these features.
-Albums, equalizer and sleep timer are not on the list.
+
+## Parsa's new chosen list and order (2026-12-27, one step at a time)
+
+1. Albums tab + lyrics tap toggle on the cover: done in code.
+2. Sleep timer: **next**.
+3. Persian language.
+4. Website (`index.html`).
+
+This replaces the older "not on the list" note for albums and sleep timer.
+Equalizer is not on the list. Do not start a step before the previous one is done.
 
 ## Fixed architecture decisions (do not change without asking)
 
@@ -161,11 +170,52 @@ Albums, equalizer and sleep timer are not on the list.
 
 ## Current status
 
-- Date: 2026-12-27. All 4 steps (tabs, favorites and playlists, embedded
-  lyrics, settings) are code complete on top of v0.1.3. **No APK with these
-  steps has been built by an AI**, so they are not verified on Android.
-- Next step: **Parsa decides**. Before new features: push, let CI build, fix
-  any compile errors, and test on the Xiaomi 14T with the checklist below.
+- Date: 2026-12-27. Albums tab and lyrics tap toggle are code complete on top
+  of v0.1.5. **No APK with this step has been built by an AI**, so it is not
+  verified on Android.
+- Next step: **sleep timer**. First push, let CI build, fix any compile errors,
+  and test this step on the Xiaomi 14T.
+
+### Albums and lyrics tap (this step)
+- Fifth tab, Albums: Tracks | Artists | Folders | Playlists | Albums. The row
+  shares the width evenly when it fits, else scrolls, keeping the selected tab
+  in view.
+- Rust `groups.rs`: one group per (normalized album, normalized song artist),
+  sorted by album then artist; one "Unknown" album for all songs without an
+  album, last. Search matches album or artist. New calls `albums` and
+  `album_songs`.
+- Order inside an album: disc and track number, then songs without a number by
+  title (the same rule in the Unknown album). The first song gives the cover.
+- `Song` gained `track` (MediaStore `TRACK`, disc * 1000 + track, 0 unknown).
+- MediaStore names the parent folder as the album of an untagged file. This is
+  treated as no album only in standard top-level folders (Music, Download,
+  etc., and the storage root). Untagged files in other folders (for example
+  app folders such as Telegram) show as an album named like the folder.
+- The song artist is used, not the album artist tag, so a compilation or an
+  album with featured artists appears once per artist. Changing this would need
+  `ALBUM_ARTIST` (Android 11+); only if Parsa asks.
+- Now-playing: tapping the cover opens lyrics (small lyrics mark in its corner);
+  tapping the lyrics area goes back. Scrolling is not a tap. The lyrics button,
+  Back and the back arrow still work.
+- No new dependencies.
+
+### Tested for this step (on Linux, without the Android SDK)
+- `cargo test --locked`: 49 tests passed (Rust 1.100.1). `cargo clippy
+  --all-targets` reported nothing; `cargo fmt` applied.
+- All app Kotlin files have no syntax errors (kotlinc 2.5.0 parse only); XML
+  parses.
+
+### NOT tested for this step
+Gradle build, cargo-ndk, UniFFI binding generation, Kotlin type check of the
+changed files, and everything on a phone.
+
+### Phone checklist for this step
+Five tabs on the 14T and with large font (selected tab visible, also after
+returning from an album and restarting); album list, covers, Persian names,
+same album name by two artists, Unknown album; search per tab; open an album,
+order by track and disc, tap a song (queue is the album), Back; cover tap to
+lyrics and back, portrait and landscape; tap versus scroll in lyrics; swipe
+down on the cover still closes; a song without lyrics; playback never pauses.
 
 ### Built
 - First version: welcome and denied screens, song list from MediaStore, cached
@@ -253,14 +303,14 @@ Albums, equalizer and sleep timer are not on the list.
   moment, the service stops. The queue is not restored after that.
 - No extra R8 rules for Media3: its libraries include their own.
 
-### Tested (on Linux, without the Android SDK)
-- `cargo test --locked`: 45 tests passed (Rust unchanged in step 4).
+### Tested before this step (on Linux, without the Android SDK)
+- `cargo test --locked`: 45 tests passed (before albums).
 - `Settings.kt`, `LibraryViewModel.kt` and the other non-UI files type-check
   with Kotlin 2.5.0 against hand-written stand-ins for Android, Compose state
   and the UniFFI classes. `Settings` run on the JVM: 14 checks passed.
 - All app Kotlin files have no syntax errors; XML parses.
 
-### NOT tested
+### NOT tested before this step
 The Gradle build, cargo-ndk cross-compile, compile of all Compose UI and
 `MainActivity`, lyrics of real song files, R8, and everything at run time on
 Android.
@@ -338,3 +388,5 @@ headphones, calls, deny notifications, last row above the mini-player.
   screen. Timed lyrics follow the music.
 - 2026-12-27: New Settings page: choose a light or dark theme and the default
   sort order of your songs. About now lives there.
+- 2026-12-27: New Albums tab: browse and search your albums and play one in
+  track order. Tap the cover on the now-playing screen to show or hide lyrics.

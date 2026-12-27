@@ -34,6 +34,7 @@ suspend fun readSongs(
         MediaStore.Audio.Media.DURATION,
         MediaStore.Audio.Media.DATE_ADDED,
         MediaStore.Audio.Media.DISPLAY_NAME,
+        MediaStore.Audio.Media.TRACK,
         // Android 9 and older only have the file path.
         if (Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else MediaStore.Audio.Media.DATA,
     ) + if (Build.VERSION.SDK_INT >= 29) arrayOf(MediaStore.Audio.Media.VOLUME_NAME) else emptyArray()
@@ -56,9 +57,9 @@ suspend fun readSongs(
             val id = cursor.getLong(0)
             val artist = cursor.getString(2).orEmpty()
             val folder = if (Build.VERSION.SDK_INT >= 29) {
-                folderOf(cursor.getString(9), cursor.getString(8), rootFolderName)
+                folderOf(cursor.getString(10), cursor.getString(9), rootFolderName)
             } else {
-                folderOfFile(cursor.getString(8), rootFolderName)
+                folderOfFile(cursor.getString(9), rootFolderName)
             }
             songs += Song(
                 id = id,
@@ -72,6 +73,7 @@ suspend fun readSongs(
                 folderName = folder.name,
                 folderPath = folder.path,
                 fileName = cursor.getString(7).orEmpty(),
+                track = cursor.getInt(8).coerceAtLeast(0).toUInt(),
             )
             if (songs.size == FIRST_CHUNK && cursor.count > FIRST_CHUNK) onFirstChunk(songs.toList())
         }
