@@ -46,6 +46,16 @@ iNNerd Files (innerd-files), following all the same rules.
 - NOT in first version (later, only if Parsa asks): Albums / Artists /
   Playlists / Folders tabs, favorites, lyrics, equalizer, sleep timer.
 
+## Parsa's chosen feature list and order (after the first version)
+
+1. Tabs (Tracks | Artists | Folders), Artists and Folders: written, not built.
+2. Favorites + playlists.
+3. Lyrics: embedded lyrics only for now.
+4. Settings page.
+
+These replace the "later, only if Parsa asks" note above for these features.
+Albums, equalizer and sleep timer are not on the list.
+
 ## Fixed architecture decisions (do not change without asking)
 
 - **Rust core does the heavy work**: song library index, search, sort,
@@ -151,32 +161,31 @@ iNNerd Files (innerd-files), following all the same rules.
 
 ## Current status
 
-- Date: 2026-12-26. **The basic first version (steps 1-3) is code complete;
-  the APK has NOT been built yet**, so it is not verified on Android.
-- Next: push, let CI run `assembleRelease`/`assembleDebug`, fix any compile
-  errors (the Compose UI has never been compiled), then test on the Xiaomi
-  14T with the checklist below. No new features before that.
+- Date: 2026-12-27. Step 1 of 4 (tabs, Artists, Folders) is code complete on
+  top of the first version (v0.1.3). **This step's APK has NOT been built**, so
+  it is not verified on Android.
+- Next step: **favorites + playlists**. Before that: push, let CI build, fix any
+  compile errors, and test on the Xiaomi 14T with the checklist below.
 
 ### Built
-- Step 1: welcome and denied screens, song list from MediaStore, cached cover
-  thumbnails, Rust search and sort, empty states, About, light/dark, icon.
-- Step 2: `playback/PlaybackService` (ExoPlayer + MediaSessionService,
-  audio-only renderers, audio focus, pause on unplug, small local-file
-  buffers, next-track preload), notification and lock-screen controls,
-  notification permission on Android 13+, mini-player, queue sheet.
-- Step 3: now-playing screen (`ui/NowPlayingScreen.kt`, `ui/SeekBar.kt`):
-  opens from the mini-player, closes by chevron, swipe down or Back; cover
-  colour gradient that follows light/dark; large cover; seek bar; shuffle,
-  previous, play/pause, next, repeat off/all/one. A-Z index
-  (`ui/AlphabetIndex.kt`, `TitleIndex.kt`) when sorted by title and not
-  searching: `#`, A-Z, and one Persian entry when Persian titles exist.
-- `CoverColor.kt`: own hue-bucket colour pick, no palette library. The colour
-  is cached in memory per album; the large cover is not cached.
-- Shuffle and repeat are saved by the service (preferences "player"). With
-  shuffle on, the current song is first in the shuffled order, so all others
-  follow. The queue sheet lists songs in list order, not shuffled order.
-- `androidx.compose.animation:animation` (version from the BOM) is now listed
-  explicitly; it was already in the app through foundation.
+- First version: welcome and denied screens, song list from MediaStore, cached
+  cover thumbnails, Rust search and sort, A-Z index, empty states, About,
+  light/dark, icon, background playback with notification and lock-screen
+  controls, mini-player, queue sheet, now-playing with seek, shuffle, repeat.
+- Tabs under the title (the title is now the app name): the last tab is saved.
+  A search belongs to one tab; changing tabs ends it. The sort menu shows only
+  on Tracks.
+- Artists and Folders lists, and a song list for each one (title order, that
+  list is the queue; Back returns). UI in `ui/GroupScreens.kt`.
+- Rust `groups.rs`, built once per library: artist and folder groups. Artists
+  merge by the search normalization; songs without an artist form "Unknown",
+  listed last. The cover comes from the group's first song by title.
+- Folders are identified by volume + relative path (`Folder.kt`). Volumes other
+  than the main storage are prefixed with their id (e.g. `1A2B-3C4D/Music`).
+  Android 9 and older derive the same from the `DATA` file path. Only the
+  folder that directly holds a song is listed (no tree). The path is shown when
+  two folders share a name.
+- No new dependencies.
 
 ### Audio focus (checked in the Media3 1.11.2 source, not on a phone)
 - Media3 resumes after a temporary loss only while "play when ready" is still
@@ -194,35 +203,29 @@ iNNerd Files (innerd-files), following all the same rules.
   moment, the service stops. The queue is not restored after that.
 - No extra R8 rules for Media3: its libraries include their own.
 
-### Optimization check (by reading the code and build files)
-R8 and resource shrinking, arm64-v8a only, vector icons only, no unused
-strings/drawables, Rust release profile, baseline profile + profileinstaller,
-first-chunk loading, size-limited thumbnail caches, no polling except the
-visible seek bar, gapless preload.
-
 ### Tested (on Linux, without the Android SDK)
-- `cargo test --locked`: 13 tests passed (Rust unchanged).
-- `coverColor` and `titleIndex` run on the JVM: 17 checks passed, with titles
-  ordered by the real Rust sort key.
-- `playback/`, `LibraryViewModel.kt`, `MediaLibrary.kt`, `ArtworkLoader.kt`
-  and `CoverColor.kt` type-check with Kotlin 2.5.0 against Media3 1.11.2
-  sources and an API 36 `android.jar`, with stand-ins for Compose state,
-  lifecycle, `R` and the UniFFI classes.
-- All app Kotlin files have no syntax errors; XML parses.
+- `cargo test --locked`: 20 tests passed (7 new for grouping and search).
+  `cargo clippy --all-targets -- -D warnings` clean.
+- `folderOf`/`folderOfFile` run on the JVM: 10 checks passed.
+- `Folder.kt`, `Groups.kt`, `MediaLibrary.kt` and `LibraryViewModel.kt`
+  type-check with Kotlin 2.5.0 against hand-written stand-ins for Android,
+  Compose state and the UniFFI classes.
+- UniFFI Kotlin bindings generate from the new Rust API.
+- All app Kotlin files have no syntax errors.
 
 ### NOT tested
-The Gradle build, cargo-ndk cross-compile, compile of all Compose UI and
-`MainActivity`, R8/shrinking, baseline profile, and everything at run time on
-Android.
+The Gradle build, cargo-ndk cross-compile, compile of all Compose UI (including
+`ui/GroupScreens.kt` and the `TracksScreen.kt` changes), the real MediaStore
+folder columns, R8, and everything at run time on Android.
 
 ### Phone checklist
-Tap a song; open now-playing; seek by drag and tap; swipe down, chevron, Back;
-shuffle and each repeat mode, then restart the app; rotate; light and dark;
-A-Z index including the Persian entry; screen off; swipe the app away while
-playing; notification and lock-screen buttons and cover; Bluetooth buttons;
-unplug headphones; take a call while playing (resumes), while paused (stays
-paused), and dismiss the notification during a call (stays stopped); deny
-notifications; queue jump; last list row above the mini-player.
+New: switch tabs while playing; restart and check the tab is kept; open an
+artist and a folder, play, check the queue; Back from a song list (also with a
+search active); search each tab, including Persian names; folders with the same
+name; SD card folders; "Unknown" artist; rotate inside a song list.
+Earlier: play, now-playing, seek, shuffle/repeat, rotate, light/dark, A-Z index,
+screen off, swipe away, notification/lock-screen/Bluetooth buttons, unplug
+headphones, calls, deny notifications, last row above the mini-player.
 
 ### Versions (checked 2026-12-26)
 | Item | Version |
@@ -271,3 +274,5 @@ notifications; queue jump; last list row above the mini-player.
 - 2026-12-26: Basic first version complete. New now-playing screen with cover
   colours, seek bar, shuffle and repeat; A-Z index in the song list; music no
   longer stays ready to restart after the notification is dismissed.
+- 2026-12-27: New Tracks, Artists and Folders tabs. Browse and search your music
+  by artist or folder, and play just that artist's or folder's songs.

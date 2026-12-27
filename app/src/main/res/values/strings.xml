@@ -39,4 +39,14 @@
     <string name="repeat_off">Repeat off</string>
     <string name="repeat_all">Repeat all</string>
     <string name="repeat_one">Repeat one</string>
+    <string name="artists">Artists</string>
+    <string name="folders">Folders</string>
+    <string name="search_hint_artists">Artist name</string>
+    <string name="search_hint_folders">Folder name or path</string>
+    <string name="back">Back</string>
+    <string name="one_song">1 song</string>
+    <string name="song_count">%1$d songs</string>
+    <string name="no_artists">No artists found</string>
+    <string name="no_folders">No folders found</string>
+    <string name="internal_storage">Internal storage</string>
 </resources>

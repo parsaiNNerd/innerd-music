@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.parsainnerd.musicplayer.core.ArtistGroup
+import io.github.parsainnerd.musicplayer.core.FolderGroup
 import io.github.parsainnerd.musicplayer.core.Song
 import io.github.parsainnerd.musicplayer.core.SongLibrary
 import io.github.parsainnerd.musicplayer.core.SortOrder
@@ -36,12 +38,38 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var started = false
     private var loadJob: Job? = null
     private var queryJob: Job? = null
+    private var artistsJob: Job? = null
+    private var foldersJob: Job? = null
+    private var groupJob: Job? = null
     private var changeJob: Job? = null
     private var shownFor: Pair<String, SortOrder>? = null
+    private var artistsShownFor = ""
+    private var foldersShownFor = ""
 
     val artwork = ArtworkLoader(application)
     val player = PlayerConnection(application)
     val listState = LazyListState()
+    val artistListState = LazyListState()
+    val folderListState = LazyListState()
+    var groupListState = LazyListState()
+        private set
+
+    var tab by mutableStateOf(
+        LibraryTab.entries.firstOrNull { it.name == preferences.getString("tab", null) } ?: LibraryTab.TRACKS,
+    )
+        private set
+
+    /** Null until the library is indexed. */
+    var artists by mutableStateOf<List<ArtistGroup>?>(null)
+        private set
+    var folders by mutableStateOf<List<FolderGroup>?>(null)
+        private set
+    var openGroup by mutableStateOf<OpenGroup?>(null)
+        private set
+
+    /** Songs of [openGroup]; null while they are being fetched. */
+    var groupSongs by mutableStateOf<List<Song>?>(null)
+        private set
 
     var songs by mutableStateOf<List<Song>>(emptyList())
         private set
@@ -73,9 +101,35 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         reload()
     }
 
+    /** Searches the list of the current tab only. */
     fun search(text: String) {
         query = text
-        refresh()
+        when (tab) {
+            LibraryTab.TRACKS -> refresh()
+            LibraryTab.ARTISTS -> refreshArtists()
+            LibraryTab.FOLDERS -> refreshFolders()
+        }
+    }
+
+    /** A search belongs to one tab, so changing tabs ends it. */
+    fun selectTab(selected: LibraryTab) {
+        if (selected == tab) return
+        if (query.isNotEmpty()) search("")
+        tab = selected
+        preferences.edit().putString("tab", selected.name).apply()
+    }
+
+    fun open(group: OpenGroup) {
+        openGroup = group
+        groupSongs = null
+        groupListState = LazyListState()
+        refreshGroup()
+    }
+
+    fun closeGroup() {
+        groupJob?.cancel()
+        openGroup = null
+        groupSongs = null
     }
 
     fun sortBy(order: SortOrder) {
@@ -85,8 +139,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** Plays [song] with the list as shown (search and sort order) as the queue. */
-    fun play(song: Song) {
-        val shown = songs
+    fun play(song: Song) = play(song, songs)
+
+    /** Plays [song] with the songs of the open artist or folder as the queue. */
+    fun playFromGroup(song: Song) = play(song, groupSongs.orEmpty())
+
+    private fun play(song: Song, shown: List<Song>) {
         val unknown = getApplication<Application>().getString(R.string.unknown_artist)
         playJob?.cancel()
         playJob = viewModelScope.launch {
@@ -99,13 +157,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun songFor(mediaId: String): Song? = mediaId.toLongOrNull()?.let(songsById::get)
 
+    fun songFor(id: Long): Song? = songsById[id]
+
     private fun reload() {
         val previous = loadJob
         loadJob = viewModelScope.launch {
             previous?.cancelAndJoin()
             try {
                 val all = withContext(Dispatchers.IO) {
-                    readSongs(getApplication<Application>().contentResolver, sort) { chunk ->
+                    val application = getApplication<Application>()
+                    val root = application.getString(R.string.internal_storage)
+                    readSongs(application.contentResolver, sort, root) { chunk ->
                         withContext(Dispatchers.Main) {
                             if (!indexed && query.isEmpty()) {
                                 songs = chunk
@@ -121,11 +183,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 songsById = byId
                 indexed = true
                 refresh()
+                refreshArtists()
+                refreshFolders()
+                refreshGroup()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 Log.e("Music", "Could not read the music library", error)
                 loading = false
+                if (artists == null) artists = emptyList()
+                if (folders == null) folders = emptyList()
             }
         }
     }
@@ -145,6 +212,48 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             shownFor = request
             songs = result
             loading = false
+        }
+    }
+
+    private fun refreshArtists() {
+        if (!indexed) return
+        artistsJob?.cancel()
+        artistsJob = viewModelScope.launch {
+            val text = if (tab == LibraryTab.ARTISTS) query else ""
+            val unknown = getApplication<Application>().getString(R.string.unknown_artist)
+            val result = withContext(Dispatchers.Default) { library.artists(text, unknown) }
+            if (artistsShownFor != text) artistListState.requestScrollToItem(0)
+            artistsShownFor = text
+            artists = result
+        }
+    }
+
+    private fun refreshFolders() {
+        if (!indexed) return
+        foldersJob?.cancel()
+        foldersJob = viewModelScope.launch {
+            val text = if (tab == LibraryTab.FOLDERS) query else ""
+            val result = withContext(Dispatchers.Default) { library.folders(text) }
+            if (foldersShownFor != text) folderListState.requestScrollToItem(0)
+            foldersShownFor = text
+            folders = result
+        }
+    }
+
+    private fun refreshGroup() {
+        val group = openGroup ?: return
+        if (!indexed) return
+        groupJob?.cancel()
+        groupJob = viewModelScope.launch {
+            val byId = songsById
+            val result = withContext(Dispatchers.Default) {
+                when (group) {
+                    is OpenGroup.Artist -> library.artistSongs(group.key)
+                    is OpenGroup.Folder -> library.folderSongs(group.path)
+                }.mapNotNull(byId::get)
+            }
+            // The artist or folder may be gone after a media scan.
+            if (result.isEmpty()) closeGroup() else groupSongs = result
         }
     }
 

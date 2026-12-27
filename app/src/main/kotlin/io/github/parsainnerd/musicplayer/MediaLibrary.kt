@@ -3,6 +3,7 @@ package io.github.parsainnerd.musicplayer
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import io.github.parsainnerd.musicplayer.core.Song
 import io.github.parsainnerd.musicplayer.core.SortOrder
@@ -14,10 +15,12 @@ private const val FIRST_CHUNK = 200
 /**
  * Reads all music from MediaStore (every indexed volume, including SD cards).
  * [onFirstChunk] receives the first rows early so the list can appear at once.
+ * [rootFolderName] names songs lying directly on the main storage.
  */
 suspend fun readSongs(
     resolver: ContentResolver,
     sort: SortOrder,
+    rootFolderName: String,
     onFirstChunk: suspend (List<Song>) -> Unit,
 ): List<Song> {
     val media = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
@@ -30,7 +33,9 @@ suspend fun readSongs(
         MediaStore.Audio.Media.ALBUM_ID,
         MediaStore.Audio.Media.DURATION,
         MediaStore.Audio.Media.DATE_ADDED,
-    )
+        // Android 9 and older only have the file path.
+        if (Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else MediaStore.Audio.Media.DATA,
+    ) + if (Build.VERSION.SDK_INT >= 29) arrayOf(MediaStore.Audio.Media.VOLUME_NAME) else emptyArray()
     val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0" +
         " AND ${MediaStore.Audio.Media.IS_RINGTONE} = 0" +
         " AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0" +
@@ -49,6 +54,11 @@ suspend fun readSongs(
             coroutineContext.ensureActive()
             val id = cursor.getLong(0)
             val artist = cursor.getString(2).orEmpty()
+            val folder = if (Build.VERSION.SDK_INT >= 29) {
+                folderOf(cursor.getString(8), cursor.getString(7), rootFolderName)
+            } else {
+                folderOfFile(cursor.getString(7), rootFolderName)
+            }
             songs += Song(
                 id = id,
                 title = cursor.getString(1).orEmpty(),
@@ -58,6 +68,8 @@ suspend fun readSongs(
                 dateAdded = cursor.getLong(6),
                 contentUri = ContentUris.withAppendedId(media, id).toString(),
                 albumArtUri = ContentUris.withAppendedId(albumArt, cursor.getLong(4)).toString(),
+                folderName = folder.name,
+                folderPath = folder.path,
             )
             if (songs.size == FIRST_CHUNK && cursor.count > FIRST_CHUNK) onFirstChunk(songs.toList())
         }

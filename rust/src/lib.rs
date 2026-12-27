@@ -1,9 +1,12 @@
-//! Song library index: search and sort. One call per operation from Kotlin.
+//! Song library index: search, sort and grouping. One call per operation from Kotlin.
 
+mod groups;
 mod normalize;
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
+use groups::Groups;
+pub use groups::{ArtistGroup, FolderGroup};
 use normalize::{normalize, sort_key};
 
 uniffi::setup_scaffolding!();
@@ -20,6 +23,11 @@ pub struct Song {
     pub date_added: i64,
     pub content_uri: String,
     pub album_art_uri: String,
+    /// Last part of the folder path.
+    pub folder_name: String,
+    /// Relative to the storage volume, prefixed by the volume id off the main storage.
+    /// Identifies the folder; empty for the root of the main storage.
+    pub folder_path: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -49,6 +57,7 @@ struct Index {
     by_artist: Vec<usize>,
     by_date: Vec<usize>,
     by_duration: Vec<usize>,
+    groups: Groups,
 }
 
 impl Index {
@@ -99,7 +108,14 @@ impl Index {
                 .then_with(|| tie(a, b))
         });
 
+        let groups = Groups::build(
+            by_title
+                .iter()
+                .map(|&i| (&entries[i].song, entries[i].artist.as_str())),
+        );
+
         Self {
+            groups,
             entries,
             by_title,
             by_artist,
@@ -135,6 +151,12 @@ pub struct SongLibrary {
     index: RwLock<Index>,
 }
 
+impl SongLibrary {
+    fn read(&self) -> RwLockReadGuard<'_, Index> {
+        self.index.read().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 #[uniffi::export]
 impl SongLibrary {
     #[uniffi::constructor]
@@ -151,10 +173,28 @@ impl SongLibrary {
     /// Ids of songs whose title, artist or album contains `text`, in `sort` order.
     /// An empty `text` returns every song.
     pub fn query(&self, text: String, sort: SortOrder) -> Vec<i64> {
-        self.index
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .query(&text, sort)
+        self.read().query(&text, sort)
+    }
+
+    /// Artists whose name contains `text`, A to Z, songs without an artist last.
+    /// `unknown_label` is the name shown for those songs, so search finds them.
+    pub fn artists(&self, text: String, unknown_label: String) -> Vec<ArtistGroup> {
+        self.read().groups.artists(&text, &unknown_label)
+    }
+
+    /// Folders whose name or path contains `text`, A to Z.
+    pub fn folders(&self, text: String) -> Vec<FolderGroup> {
+        self.read().groups.folders(&text)
+    }
+
+    /// Ids of the songs of the artist with this `key`, by title.
+    pub fn artist_songs(&self, key: String) -> Vec<i64> {
+        self.read().groups.artist_songs(&key)
+    }
+
+    /// Ids of the songs directly in the folder at `path`, by title.
+    pub fn folder_songs(&self, path: String) -> Vec<i64> {
+        self.read().groups.folder_songs(&path)
     }
 }
 
@@ -172,6 +212,8 @@ mod tests {
             date_added: added,
             content_uri: String::new(),
             album_art_uri: String::new(),
+            folder_name: "Music".into(),
+            folder_path: "Music".into(),
         }
     }
 
@@ -231,7 +273,11 @@ mod tests {
     #[test]
     fn search_without_match_is_empty() {
         assert!(search("nothing here").is_empty());
-        assert!(SongLibrary::new().query(String::new(), SortOrder::Title).is_empty());
+        assert!(
+            SongLibrary::new()
+                .query(String::new(), SortOrder::Title)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -239,5 +285,115 @@ mod tests {
         let library = library();
         library.set_songs(vec![song(9, "only", "", "", 1, 1)]);
         assert_eq!(library.query(String::new(), SortOrder::Title), [9]);
+    }
+
+    fn placed(id: i64, title: &str, artist: &str, path: &str) -> Song {
+        Song {
+            folder_name: path.rsplit('/').next().unwrap_or_default().into(),
+            folder_path: path.into(),
+            ..song(id, title, artist, "", 1, 1)
+        }
+    }
+
+    fn grouped() -> Arc<SongLibrary> {
+        let library = SongLibrary::new();
+        library.set_songs(vec![
+            placed(1, "d", "Zed", "Music/Rock"),
+            placed(2, "c", "علي كريمي", "Download/Rock"),
+            placed(3, "b", "علی کریمی", "Music/پاپ"),
+            placed(4, "a", "", "Music/Rock"),
+            placed(5, "e", "amy", "1A2B-3C4D/Music/Rock"),
+            placed(6, "f", "ZED", "Music/Jazz"),
+        ]);
+        library
+    }
+
+    fn artist_rows(text: &str) -> Vec<(String, u32, i64)> {
+        grouped()
+            .artists(text.into(), "Unknown".into())
+            .into_iter()
+            .map(|a| (a.name, a.song_count, a.song_id))
+            .collect()
+    }
+
+    fn folder_paths(text: &str) -> Vec<String> {
+        grouped()
+            .folders(text.into())
+            .into_iter()
+            .map(|f| f.path)
+            .collect()
+    }
+
+    #[test]
+    fn groups_artists_in_order_with_counts_and_unknown_last() {
+        assert_eq!(
+            artist_rows(""),
+            [
+                ("amy".to_string(), 1, 5),
+                ("Zed".to_string(), 2, 1),
+                ("علی کریمی".to_string(), 2, 3),
+                (String::new(), 1, 4),
+            ]
+        );
+    }
+
+    #[test]
+    fn searches_artists_with_normalization_and_unknown_label() {
+        assert_eq!(artist_rows("zE").len(), 1);
+        assert_eq!(artist_rows("كريمي")[0].1, 2);
+        assert_eq!(artist_rows("unkn"), [(String::new(), 1, 4)]);
+        assert!(artist_rows("nobody").is_empty());
+    }
+
+    #[test]
+    fn lists_artist_songs_by_title() {
+        let library = grouped();
+        let artists = library.artists(String::new(), "Unknown".into());
+        assert_eq!(library.artist_songs(artists[1].key.clone()), [1, 6]);
+        assert_eq!(library.artist_songs(artists[2].key.clone()), [3, 2]);
+        assert_eq!(library.artist_songs(String::new()), [4]);
+        assert!(library.artist_songs("missing".into()).is_empty());
+    }
+
+    #[test]
+    fn keeps_same_named_folders_apart_and_orders_them() {
+        assert_eq!(
+            folder_paths(""),
+            [
+                "Music/Jazz",
+                "1A2B-3C4D/Music/Rock",
+                "Download/Rock",
+                "Music/Rock",
+                "Music/پاپ",
+            ]
+        );
+        let folders = grouped().folders(String::new());
+        let shared: Vec<bool> = folders.iter().map(|f| f.shares_name).collect();
+        assert_eq!(shared, [false, true, true, true, false]);
+        assert_eq!(folders[3].song_count, 2);
+        assert_eq!(folders[3].song_id, 4);
+    }
+
+    #[test]
+    fn searches_folders_by_name_and_path() {
+        assert_eq!(folder_paths("jaz"), ["Music/Jazz"]);
+        assert_eq!(folder_paths("download"), ["Download/Rock"]);
+        assert_eq!(folder_paths("پاپ"), ["Music/پاپ"]);
+        assert!(folder_paths("nothing").is_empty());
+    }
+
+    #[test]
+    fn lists_folder_songs_by_title() {
+        let library = grouped();
+        assert_eq!(library.folder_songs("Music/Rock".into()), [4, 1]);
+        assert_eq!(library.folder_songs("Download/Rock".into()), [2]);
+        assert!(library.folder_songs("Music".into()).is_empty());
+    }
+
+    #[test]
+    fn empty_library_has_no_groups() {
+        let library = SongLibrary::new();
+        assert!(library.artists(String::new(), "Unknown".into()).is_empty());
+        assert!(library.folders(String::new()).is_empty());
     }
 }

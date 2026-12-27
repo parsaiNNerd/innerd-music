@@ -70,7 +70,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.parsainnerd.musicplayer.ArtworkLoader
 import io.github.parsainnerd.musicplayer.BuildConfig
+import io.github.parsainnerd.musicplayer.LibraryTab
 import io.github.parsainnerd.musicplayer.LibraryViewModel
+import io.github.parsainnerd.musicplayer.OpenGroup
 import io.github.parsainnerd.musicplayer.R
 import io.github.parsainnerd.musicplayer.core.Song
 import io.github.parsainnerd.musicplayer.core.SortOrder
@@ -91,6 +93,9 @@ fun TracksScreen(viewModel: LibraryViewModel) {
         viewModel.search("")
     }
     BackHandler(enabled = searching, onBack = closeSearch)
+    // Registered after the search handler, so Back leaves the artist or folder first.
+    val group = viewModel.openGroup
+    BackHandler(enabled = group != null, onBack = viewModel::closeGroup)
 
     // Hidden from screen readers while the now-playing screen covers it.
     val covered = if (showPlayer && hasSong) Modifier.clearAndSetSemantics {} else Modifier
@@ -100,17 +105,42 @@ fun TracksScreen(viewModel: LibraryViewModel) {
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             ),
         ) {
-            if (searching) {
-                SearchBar(viewModel.query, viewModel::search, closeSearch)
+            if (group != null) {
+                GroupBar(group, viewModel::closeGroup)
             } else {
-                TitleBar(viewModel.sort, viewModel::sortBy, { searching = true }, { showAbout = true })
+                if (searching) {
+                    SearchBar(viewModel.query, viewModel.tab, viewModel::search, closeSearch)
+                } else {
+                    // Sorting applies to the Tracks list only.
+                    val sort = viewModel.sort.takeIf { viewModel.tab == LibraryTab.TRACKS }
+                    TitleBar(sort, viewModel::sortBy, { searching = true }, { showAbout = true })
+                }
+                TabRow(viewModel.tab) { selected ->
+                    searching = false
+                    focusManager.clearFocus()
+                    viewModel.selectTab(selected)
+                }
             }
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
-                SongList(viewModel, searching, miniPlayerShown = hasSong, onDetails = { details = it })
+                // Includes the keyboard, so the last results can scroll above it.
+                // With the mini-player shown, it takes this space instead.
+                val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues()
+                val bottom = if (hasSong) PaddingValues() else insets
+                val onDetails: (Song) -> Unit = { details = it }
+                val open: (OpenGroup) -> Unit = {
+                    focusManager.clearFocus()
+                    viewModel.open(it)
+                }
+                when {
+                    group != null -> GroupSongList(viewModel, bottom, onDetails)
+                    viewModel.tab == LibraryTab.TRACKS -> SongList(viewModel, searching, bottom, onDetails)
+                    viewModel.tab == LibraryTab.ARTISTS -> ArtistList(viewModel, bottom, open)
+                    else -> FolderList(viewModel, bottom, open)
+                }
             }
             // Below the list, not over it, so the last rows stay reachable.
             if (hasSong) {
@@ -157,14 +187,14 @@ fun TracksScreen(viewModel: LibraryViewModel) {
 }
 
 @Composable
-private fun TitleBar(sort: SortOrder, onSort: (SortOrder) -> Unit, onSearch: () -> Unit, onAbout: () -> Unit) {
+private fun TitleBar(sort: SortOrder?, onSort: (SortOrder) -> Unit, onSearch: () -> Unit, onAbout: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 20.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 20.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            stringResource(R.string.tracks),
+            stringResource(R.string.app_name),
             fontSize = 36.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
@@ -177,12 +207,14 @@ private fun TitleBar(sort: SortOrder, onSort: (SortOrder) -> Unit, onSearch: () 
                 Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more_options))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                Text(
-                    stringResource(R.string.sort_by),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-                SortOrder.entries.forEach { order ->
+                if (sort != null) {
+                    Text(
+                        stringResource(R.string.sort_by),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+                if (sort != null) SortOrder.entries.forEach { order ->
                     val label = when (order) {
                         SortOrder.TITLE -> R.string.sort_title
                         SortOrder.ARTIST -> R.string.sort_artist
@@ -202,7 +234,7 @@ private fun TitleBar(sort: SortOrder, onSort: (SortOrder) -> Unit, onSearch: () 
                         },
                     )
                 }
-                HorizontalDivider()
+                if (sort != null) HorizontalDivider()
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.about)) },
                     onClick = {
@@ -216,12 +248,13 @@ private fun TitleBar(sort: SortOrder, onSort: (SortOrder) -> Unit, onSearch: () 
 }
 
 @Composable
-private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
+private fun SearchBar(query: String, tab: LibraryTab, onQuery: (String) -> Unit, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Not when coming back to earlier results from an artist or folder.
+    LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
     val color = MaterialTheme.colorScheme.onBackground
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 20.dp),
+        Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 20.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onClose) {
@@ -229,7 +262,12 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> U
         }
         Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
             if (query.isEmpty()) {
-                Text(stringResource(R.string.search_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val hint = when (tab) {
+                    LibraryTab.TRACKS -> R.string.search_hint
+                    LibraryTab.ARTISTS -> R.string.search_hint_artists
+                    LibraryTab.FOLDERS -> R.string.search_hint_folders
+                }
+                Text(stringResource(hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             BasicTextField(
                 value = query,
@@ -252,14 +290,10 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> U
 private fun SongList(
     viewModel: LibraryViewModel,
     searching: Boolean,
-    miniPlayerShown: Boolean,
+    bottom: PaddingValues,
     onDetails: (Song) -> Unit,
 ) {
     val songs = viewModel.songs
-    // Includes the keyboard, so the last results can scroll above it.
-    // With the mini-player shown, it takes this space instead.
-    val insets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues()
-    val bottom = if (miniPlayerShown) PaddingValues() else insets
     when {
         viewModel.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
         songs.isEmpty() -> Box(Modifier.fillMaxSize().padding(bottom), Alignment.Center) {
@@ -291,7 +325,7 @@ private fun SongList(
 }
 
 @Composable
-private fun SongRow(song: Song, artwork: ArtworkLoader, onPlay: (Song) -> Unit, onDetails: (Song) -> Unit) {
+internal fun SongRow(song: Song, artwork: ArtworkLoader, onPlay: (Song) -> Unit, onDetails: (Song) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
