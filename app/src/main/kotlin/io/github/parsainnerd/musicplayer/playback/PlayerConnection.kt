@@ -38,6 +38,7 @@ data class NowPlaying(
     val durationMs: Long,
     val canPrevious: Boolean,
     val canNext: Boolean,
+    val speed: Float,
 )
 
 data class QueueEntry(val title: String, val artist: String)
@@ -292,6 +293,7 @@ class PlayerConnection(private val context: Context) : Player.Listener {
                 durationMs = player.duration.takeIf { ms -> ms > 0 } ?: it.mediaMetadata.durationMs ?: 0L,
                 canPrevious = player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS),
                 canNext = player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT),
+                speed = player.playbackParameters.speed,
             )
         }
     }

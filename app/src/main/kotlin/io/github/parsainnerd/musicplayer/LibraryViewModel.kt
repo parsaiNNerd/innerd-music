@@ -123,6 +123,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     var language by mutableStateOf(settings.language)
         private set
     private var shownLanguage = ""
+    var replaySeconds by mutableStateOf(settings.replaySeconds)
+        private set
+    var speedPercent by mutableStateOf(settings.speedPercent)
+        private set
+    var pitchSemitones by mutableStateOf(settings.pitchSemitones)
+        private set
 
     /** Set when the now-playing screen should open, for a file from another app. */
     var openPlayer by mutableStateOf(false)
@@ -286,6 +292,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         "com.android.providers.media.documents" ->
             uri.lastPathSegment?.takeIf { it.startsWith("audio:") }?.substringAfter(':')?.toLongOrNull()
         else -> null
+    }
+
+    fun chooseReplaySeconds(seconds: Int) {
+        replaySeconds = seconds
+        settings.replaySeconds = seconds
+    }
+
+    // The playback service watches the settings and applies these at once.
+    fun chooseSpeed(percent: Int) {
+        speedPercent = percent
+        settings.speedPercent = percent
+    }
+
+    fun choosePitch(semitones: Int) {
+        pitchSemitones = semitones
+        settings.pitchSemitones = semitones
     }
 
     fun chooseTheme(chosen: AppTheme) {

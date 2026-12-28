@@ -53,7 +53,7 @@ internal fun SeekBar(
     var dragged by remember(playing.mediaId) { mutableStateOf<Float?>(null) }
     val report by rememberUpdatedState(onPosition)
     val moment by rememberUpdatedState(nextMoment)
-    LaunchedEffect(playing.mediaId, playing.isPlaying, player.positionRevision) {
+    LaunchedEffect(playing.mediaId, playing.isPlaying, playing.speed, player.positionRevision) {
         while (true) {
             // Null after the app is hidden: the connection is gone and the loop ends.
             val now = player.position() ?: break
@@ -63,7 +63,9 @@ internal fun SeekBar(
             // Wake at the next half second; the player offers no position events.
             val halfSecond = 500 - now % 500
             val next = moment(now)
-            delay(if (next == null) halfSecond else (next - now).coerceIn(1L, halfSecond))
+            val wait = if (next == null) halfSecond else (next - now).coerceIn(1L, halfSecond)
+            // These are times in the song; at another speed they pass faster or slower.
+            delay((wait / playing.speed).toLong().coerceAtLeast(1L))
         }
     }
 

@@ -75,6 +75,8 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     // Registered after the close handler, so Back leaves the lyrics first.
     BackHandler(enabled = showLyrics) { showLyrics = false }
+    var showEqualizer by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showEqualizer) { showEqualizer = false }
 
     val dark = LocalDarkTheme.current
     val background = MaterialTheme.colorScheme.background
@@ -91,9 +93,9 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { translationY = dragged }
-            .pointerInput(showLyrics) {
-                // Dragging scrolls the lyrics, so it does not close the player there.
-                if (showLyrics) return@pointerInput
+            .pointerInput(showLyrics, showEqualizer) {
+                // Dragging scrolls these views, so it does not close the player there.
+                if (showLyrics || showEqualizer) return@pointerInput
                 detectVerticalDragGestures(
                     onDragEnd = { if (dragged > size.height * 0.18f) onClose() else dragged = 0f },
                     onDragCancel = { dragged = 0f },
@@ -105,7 +107,9 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                 .background(Brush.verticalGradient(listOf(top, middle, background)))
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            if (showLyrics) {
+            if (showEqualizer) {
+                EqualizerView(viewModel, onClose = { showEqualizer = false })
+            } else if (showLyrics) {
                 LyricsView(viewModel, song, playing, onClose = { showLyrics = false })
             } else {
                 Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -114,6 +118,9 @@ fun NowPlayingScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SleepTimerButton(player)
+                        IconButton(onClick = { showEqualizer = true }) {
+                            Icon(painterResource(R.drawable.ic_equalizer), stringResource(R.string.equalizer))
+                        }
                         IconButton(onClick = { showLyrics = true }) {
                             Icon(painterResource(R.drawable.ic_lyrics), stringResource(R.string.lyrics))
                         }

@@ -62,6 +62,10 @@ Play next / Add to queue, playlist reorder and cover, open audio from other
 apps and song details are **all done in code**. Next step: **Parsa decides**.
 Equalizer, tag editing, deleting songs and anything online are not on the list.
 
+**2026-12-28, asked by Parsa (replaces "equalizer is not on the list"):** a
+"Previous button" replay threshold, and an Equalizer screen with **speed and
+pitch only**. Frequency bands come later, only when he asks; no placeholders.
+
 ## Fixed architecture decisions (do not change without asking)
 
 - **Rust core does the heavy work**: song library index, search, sort,
@@ -167,9 +171,62 @@ Equalizer, tag editing, deleting songs and anything online are not on the list.
 
 ## Current status
 
-- Date: 2026-12-27. **Playback bug fixed in code** and a tab visibility setting
-  added. No AI has built this APK or run it on a phone.
-- Next step: push, let CI build, and test tap-to-play on the Xiaomi 14T.
+- Date: 2026-12-28. **Previous-button threshold and Equalizer (speed, pitch) done
+  in code.** No AI has built this APK or run it on a phone.
+- Next step: push, let CI build, then run the phone checklist just below.
+
+### Previous button
+- Settings > Previous button: slider 0-30 s, default 5 s (`replay_seconds`).
+- Position **before** the threshold: previous song. **At or after**: the current
+  song from 0. The position is read at the press, so seeking back works.
+- **0 s always restarts** (nothing is before 0), so the button then never goes
+  back; the screen says so.
+- Nothing before the current song (first in queue or in the shuffled order with
+  repeat off, or a queue of one with repeat off): restart.
+- Repeat all: previous of the first song is the last one. Repeat one: previous
+  still goes to the previous song (Media3 ignores repeat one for skipping).
+  Shuffle: follows the shuffled order.
+- Restarting keeps play/pause as it was. Seconds are song time, at any speed.
+- One rule, `playback/PreviousRule.kt`, applied by `PreviousRulePlayer` (a
+  `ForwardingPlayer` given to the session). It overrides both `seekToPrevious`
+  (app, lock screen, headset, Bluetooth) and `seekToPreviousMediaItem` (the
+  Media3 notification button uses this one). Do not hand the bare ExoPlayer to
+  the session.
+
+### Equalizer screen (speed and pitch)
+- Equalizer icon at the top of now-playing (`ui/EqualizerScreen.kt`); Back or
+  the arrow returns. Frequency bands, if asked, go as more cards in its column.
+- Speed 0.50x-2.00x in 0.05 steps; pitch -12..+12 semitones (0.5x-2x); they are
+  independent. Reset sets 1.00x and 0. Saved as `speed_percent`,
+  `pitch_semitones`.
+- The screen only saves; the service watches the settings file and sets
+  `PlaybackParameters` on ExoPlayer (its Sonic processor), also at startup.
+- Other controllers cannot change speed or pitch, so the screen is always right.
+- Seek bar and synced lyrics timing follow the speed. The sleep timer minutes
+  and the play-count seconds stay real time.
+
+### Tested for this step (on Linux, without the Android SDK)
+- 22 Kotlin unit tests (previous rule, tabs, language, sleep timer, play
+  counter, shuffle insert) passed with kotlinc 2.5.0 and JUnit 4.13.2, not
+  through Gradle. `LanguageTest` ran against a copy of the pure part of
+  `Language.kt`.
+- `cargo test --locked`: 54 passed (Rust unchanged). XML parses; Kotlin files
+  have no syntax errors (parse only).
+- Media3 1.11.2 source read for the previous-button paths.
+
+### NOT tested for this step
+Gradle build, Android/Compose type check, R8, and everything on a phone (sound
+quality at other speeds and pitches included). No unit test covers
+`PreviousRulePlayer`, the service or the screens: they need Android classes.
+
+### Phone checklist for this step
+Previous before and after the threshold from now-playing, mini-player,
+notification, lock screen, headset and Bluetooth; 0 s, 5 s, 30 s, kept after
+restart; seek back under the threshold then press; first song with repeat off and
+all; repeat one; shuffle; paused. Equalizer: both sliders while playing, seek,
+next, previous, repeat; reset; restart the app and swipe it away; background;
+notification progress; synced lyrics at 2x; sleep timer; a file from another
+app; English and Persian; landscape.
 
 ### Bug: tapping a song did nothing (after sleep timer + all-five update)
 - Root cause: `PlaybackService.SessionCallback.onConnect` (added with the sleep
@@ -531,3 +588,6 @@ headphones, calls, deny notifications, last row above the mini-player.
   open audio files from other apps; full song details; a website.
 - 2026-12-27: Fixed: tapping a song did nothing. Playback problems now show a
   message. New in Settings: choose which tabs are shown.
+- 2026-12-28: New Previous button setting: after a chosen time (5 seconds at
+  first) it restarts the current song instead. New Equalizer screen on
+  now-playing to change playback speed and pitch.

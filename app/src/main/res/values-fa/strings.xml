@@ -109,4 +109,15 @@
     <string name="hertz">%1$d هرتز</string>
     <string name="playback_failed">پخش آغاز نشد</string>
     <string name="shown_tabs">زبانه‌های نمایش‌داده‌شده</string>
+    <string name="previous_button">دکمهٔ قبلی</string>
+    <string name="replay_threshold">آستانهٔ پخش دوباره</string>
+    <string name="seconds_short">%1$d ثانیه</string>
+    <string name="replay_explained">پیش از ثانیهٔ %1$d، دکمهٔ قبلی به آهنگ قبلی می‌رود. از آن به بعد، آهنگ فعلی را از اول پخش می‌کند.</string>
+    <string name="replay_always">دکمهٔ قبلی همیشه آهنگ فعلی را از اول پخش می‌کند.</string>
+    <string name="equalizer">اکولایزر</string>
+    <string name="speed">سرعت</string>
+    <string name="pitch">زیروبمی</string>
+    <string name="speed_value">%1$.2f×</string>
+    <string name="pitch_value">%1$s نیم‌پرده</string>
+    <string name="reset">بازنشانی</string>
 </resources>

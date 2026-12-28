@@ -14,6 +14,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -33,12 +34,16 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.parsainnerd.musicplayer.MainActivity
 import io.github.parsainnerd.musicplayer.R
+import io.github.parsainnerd.musicplayer.Settings
 import kotlin.random.Random
 
 /** Owns the player so music continues with the screen off or the app swiped away. */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    // The real player; the session sees it through [PreviousRulePlayer].
+    private var exo: ExoPlayer? = null
+    private var stopWatchingSettings: (() -> Unit)? = null
     private var covers: CoverBitmapLoader? = null
 
     // Lives here, so it runs with the screen off and the app swiped away. The player
@@ -145,6 +150,18 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
+        exo = player
+        // Saved choices apply now, and again the moment they change on screen.
+        val outer = PreviousRulePlayer(player)
+        val settings = Settings(this)
+        val applySaved = {
+            outer.replaySeconds = settings.replaySeconds
+            player.playbackParameters =
+                PlaybackParameters(speedFactor(settings.speedPercent), pitchFactor(settings.pitchSemitones))
+        }
+        applySaved()
+        stopWatchingSettings = settings.watch(applySaved)
+
         val loader = CoverBitmapLoader(this)
         covers = loader
         val openApp = PendingIntent.getActivity(
@@ -153,7 +170,7 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        session = MediaSession.Builder(this, outer)
             .setSessionActivity(openApp)
             .setBitmapLoader(CacheBitmapLoader(loader))
             .setCallback(SessionCallback())
@@ -197,7 +214,7 @@ class PlaybackService : MediaSessionService() {
                     applySleepTimer()
                 }
                 own && customCommand.customAction == QUEUE_COMMAND ->
-                    enqueue(session.player as ExoPlayer, mediaItem(args), args.getBoolean(QUEUE_NEXT))
+                    enqueue(checkNotNull(exo), mediaItem(args), args.getBoolean(QUEUE_NEXT))
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -246,7 +263,7 @@ class PlaybackService : MediaSessionService() {
     /** After the timer changed: tells the player and the screen, and reschedules. */
     private fun applySleepTimer() {
         val session = session ?: return
-        (session.player as ExoPlayer).pauseAtEndOfMediaItems = sleep.state.endOfSong
+        exo?.pauseAtEndOfMediaItems = sleep.state.endOfSong
         session.setSessionExtras(sleep.state.toBundle())
         runSleepTimer()
     }
@@ -287,6 +304,9 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacks(sleepTick)
         handler.removeCallbacks(countTick)
         recorder.shutdown()
+        stopWatchingSettings?.invoke()
+        stopWatchingSettings = null
+        exo = null
         session?.let {
             it.player.release()
             it.release()

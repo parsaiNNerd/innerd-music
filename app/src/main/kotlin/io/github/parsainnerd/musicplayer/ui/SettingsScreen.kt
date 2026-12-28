@@ -45,6 +45,7 @@ import io.github.parsainnerd.musicplayer.LibraryTab
 import io.github.parsainnerd.musicplayer.LibraryViewModel
 import io.github.parsainnerd.musicplayer.R
 import io.github.parsainnerd.musicplayer.core.SortOrder
+import io.github.parsainnerd.musicplayer.playback.MAX_REPLAY_SECONDS
 import io.github.parsainnerd.musicplayer.visibleTabs
 
 @Composable
@@ -111,6 +112,27 @@ internal fun SettingsScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                 Section(R.string.default_sort) {
                     SortOrder.entries.forEach { order ->
                         Choice(sortLabel(order), order == viewModel.defaultSort) { viewModel.chooseDefaultSort(order) }
+                    }
+                }
+                Section(R.string.previous_button) {
+                    val seconds = viewModel.replaySeconds
+                    val label = stringResource(R.string.replay_threshold)
+                    val shown = stringResource(R.string.seconds_short, seconds)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(label, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                            Text(shown, fontSize = 17.sp, color = MaterialTheme.colorScheme.primary)
+                        }
+                        IntSlider(seconds, 0..MAX_REPLAY_SECONDS, 1, label, shown, viewModel::chooseReplaySeconds)
+                        Text(
+                            if (seconds == 0) {
+                                stringResource(R.string.replay_always)
+                            } else {
+                                stringResource(R.string.replay_explained, seconds)
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                        )
                     }
                 }
                 Section(R.string.about) {

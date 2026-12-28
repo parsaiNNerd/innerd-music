@@ -112,4 +112,15 @@
     <string name="language_persian" translatable="false">فارسی</string>
     <string name="playback_failed">Couldn’t start playback</string>
     <string name="shown_tabs">Shown tabs</string>
+    <string name="previous_button">Previous button</string>
+    <string name="replay_threshold">Replay threshold</string>
+    <string name="seconds_short">%1$d s</string>
+    <string name="replay_explained">Before %1$d s, Previous goes to the previous song. From then on, it restarts the current song.</string>
+    <string name="replay_always">Previous always restarts the current song.</string>
+    <string name="equalizer">Equalizer</string>
+    <string name="speed">Speed</string>
+    <string name="pitch">Pitch</string>
+    <string name="speed_value">%1$.2f×</string>
+    <string name="pitch_value">%1$s semitones</string>
+    <string name="reset">Reset</string>
 </resources>
