@@ -123,7 +123,14 @@ internal fun SettingsScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                             Text(label, fontSize = 17.sp, modifier = Modifier.weight(1f))
                             Text(shown, fontSize = 17.sp, color = MaterialTheme.colorScheme.primary)
                         }
-                        IntSlider(seconds, 0..MAX_REPLAY_SECONDS, 1, label, shown, viewModel::chooseReplaySeconds)
+                        IntSlider(
+                            seconds,
+                            0..MAX_REPLAY_SECONDS,
+                            1,
+                            label,
+                            shown,
+                            onChange = viewModel::chooseReplaySeconds,
+                        )
                         Text(
                             if (seconds == 0) {
                                 stringResource(R.string.replay_always)

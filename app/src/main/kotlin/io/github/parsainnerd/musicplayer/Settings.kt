@@ -2,14 +2,24 @@ package io.github.parsainnerd.musicplayer
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.parsainnerd.musicplayer.core.SortOrder
+import io.github.parsainnerd.musicplayer.playback.BuiltInPreset
 import io.github.parsainnerd.musicplayer.playback.DEFAULT_REPLAY_SECONDS
+import io.github.parsainnerd.musicplayer.playback.DEFAULT_STRENGTH
+import io.github.parsainnerd.musicplayer.playback.EffectSetting
 import io.github.parsainnerd.musicplayer.playback.MAX_PITCH
 import io.github.parsainnerd.musicplayer.playback.MAX_REPLAY_SECONDS
 import io.github.parsainnerd.musicplayer.playback.MAX_SPEED
 import io.github.parsainnerd.musicplayer.playback.MIN_SPEED
 import io.github.parsainnerd.musicplayer.playback.NORMAL_PITCH
 import io.github.parsainnerd.musicplayer.playback.NORMAL_SPEED
-import io.github.parsainnerd.musicplayer.core.SortOrder
+import io.github.parsainnerd.musicplayer.playback.SoundState
+import io.github.parsainnerd.musicplayer.playback.SoundValues
+import io.github.parsainnerd.musicplayer.playback.UserPreset
+import io.github.parsainnerd.musicplayer.playback.decodeBands
+import io.github.parsainnerd.musicplayer.playback.decodePresets
+import io.github.parsainnerd.musicplayer.playback.encodeBands
+import io.github.parsainnerd.musicplayer.playback.encodePresets
 
 enum class AppTheme { SYSTEM, LIGHT, DARK }
 
@@ -52,13 +62,49 @@ class Settings(context: Context) {
         get() = preferences.getInt("replay_seconds", DEFAULT_REPLAY_SECONDS).coerceIn(0, MAX_REPLAY_SECONDS)
         set(value) = preferences.edit().putInt("replay_seconds", value).apply()
 
-    var speedPercent: Int
-        get() = preferences.getInt("speed_percent", NORMAL_SPEED).coerceIn(MIN_SPEED, MAX_SPEED)
-        set(value) = preferences.edit().putInt("speed_percent", value).apply()
+    /** Saved in one step, so a watcher never sees half a preset. */
+    var sound: SoundState
+        get() {
+            fun effect(name: String) = EffectSetting(
+                preferences.getBoolean("${name}_on", false),
+                preferences.getInt("${name}_strength", DEFAULT_STRENGTH).coerceIn(0, 100),
+            )
+            return SoundState(
+                enabled = preferences.getBoolean("eq_on", true),
+                values = SoundValues(
+                    bands = decodeBands(preferences.getString("eq_bands", null)),
+                    bass = effect("bass"),
+                    virtualizer = effect("virtualizer"),
+                    loudness = effect("loudness"),
+                    speedPercent = preferences.getInt("speed_percent", NORMAL_SPEED).coerceIn(MIN_SPEED, MAX_SPEED),
+                    pitchSemitones = preferences.getInt("pitch_semitones", NORMAL_PITCH)
+                        .coerceIn(-MAX_PITCH, MAX_PITCH),
+                ),
+                selection = preferences.getString("eq_selection", null)
+                    ?: BuiltInPreset.FLAT.name,
+                customBands = decodeBands(preferences.getString("eq_custom", null)),
+            )
+        }
+        set(value) {
+            val editor = preferences.edit()
+            fun effect(name: String, setting: EffectSetting) {
+                editor.putBoolean("${name}_on", setting.on).putInt("${name}_strength", setting.strength)
+            }
+            effect("bass", value.values.bass)
+            effect("virtualizer", value.values.virtualizer)
+            effect("loudness", value.values.loudness)
+            editor.putBoolean("eq_on", value.enabled)
+                .putString("eq_bands", encodeBands(value.values.bands))
+                .putInt("speed_percent", value.values.speedPercent)
+                .putInt("pitch_semitones", value.values.pitchSemitones)
+                .putString("eq_selection", value.selection)
+                .putString("eq_custom", encodeBands(value.customBands))
+                .apply()
+        }
 
-    var pitchSemitones: Int
-        get() = preferences.getInt("pitch_semitones", NORMAL_PITCH).coerceIn(-MAX_PITCH, MAX_PITCH)
-        set(value) = preferences.edit().putInt("pitch_semitones", value).apply()
+    var soundPresets: List<UserPreset>
+        get() = decodePresets(preferences.getString("eq_presets", null))
+        set(value) = preferences.edit().putString("eq_presets", encodePresets(value)).apply()
 
     /** Calls [changed] after any setting changes, until the returned function is called. */
     fun watch(changed: () -> Unit): () -> Unit {

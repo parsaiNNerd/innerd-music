@@ -63,8 +63,9 @@ apps and song details are **all done in code**. Next step: **Parsa decides**.
 Equalizer, tag editing, deleting songs and anything online are not on the list.
 
 **2026-12-28, asked by Parsa (replaces "equalizer is not on the list"):** a
-"Previous button" replay threshold, and an Equalizer screen with **speed and
-pitch only**. Frequency bands come later, only when he asks; no placeholders.
+"Previous button" replay threshold, and an Equalizer screen: speed and pitch
+first, then (same day) five bands, built-in and saved presets, bass boost,
+virtualizer and loudness enhancer.
 
 ## Fixed architecture decisions (do not change without asking)
 
@@ -171,9 +172,42 @@ pitch only**. Frequency bands come later, only when he asks; no placeholders.
 
 ## Current status
 
-- Date: 2026-12-28. **Previous-button threshold and Equalizer (speed, pitch) done
-  in code.** No AI has built this APK or run it on a phone.
-- Next step: push, let CI build, then run the phone checklist just below.
+- Date: 2026-12-28. **Full equalizer done in code** (after the previous-button
+  threshold). No AI has built this APK or run it on a phone.
+- Next step: push, let CI build, then run the two phone checklists just below.
+
+### Equalizer
+- Equalizer icon at the top of now-playing (`ui/EqualizerScreen.kt`,
+  `PresetChips.kt`, `BandSlider.kt`).
+- **Bands: our own audio processor, not `android.media.audiofx.Equalizer`**,
+  whose band count, frequencies and range differ between phones. Five peaking
+  filters (60, 230, 910, 3600, 14000 Hz, Q 0.9), -12..+12 dB in 1 dB steps:
+  `playback/EqDsp.kt` (pure Kotlin, tested), placed in ExoPlayer's
+  `DefaultAudioSink` by `EqProcessor.kt`, before speed and pitch. A limiter
+  stops boosts from clipping; gains glide; flat is bit-exact. A change is heard
+  after the audio already buffered (a fraction of a second). A band too high
+  for a file's sample rate is skipped.
+- **Effects: Android's `BassBoost`, `Virtualizer`, `LoudnessEnhancer`** on a
+  fixed audio session id (`DeviceEffects.kt`). The service tries each at start;
+  missing ones are not shown, and a fixed-strength one has no slider. An effect
+  is created only while on. Loudness is 0-10 dB.
+- The switch at the top covers bands and effects (their controls and the
+  presets are dimmed when off). Speed and pitch are not affected by it.
+- Speed 0.50x-2.00x, pitch -12..+12 semitones, as before.
+- Built-in presets set bands only. Moving any slider or effect switch marks
+  Custom. The Custom chip brings back the bands last set by hand.
+- Saved presets hold bands, the three effects, speed and pitch. Tap applies;
+  long press: overwrite, rename, delete. Names are unique (40 characters).
+  Saving or overwriting with the same sound as another preset warns first
+  (the intensity of an effect that is off is ignored).
+- Reset: bands flat, all three effects off (loudness too), 1.00x, pitch 0.
+  Intensities and saved presets are kept; the switch is not changed.
+- Stored in the "settings" preferences (`eq_*`, `bass_*`, `virtualizer_*`,
+  `loudness_*`, `speed_percent`, `pitch_semitones`). The screen only saves; the
+  service watches the file and applies.
+- Band sliders stay low-to-high from the left in Persian too. They move by
+  dragging; double-tap returns to 0 dB.
+- Other controllers cannot change speed or pitch.
 
 ### Previous button
 - Settings > Previous button: slider 0-30 s, default 5 s (`replay_seconds`).
@@ -193,40 +227,33 @@ pitch only**. Frequency bands come later, only when he asks; no placeholders.
   Media3 notification button uses this one). Do not hand the bare ExoPlayer to
   the session.
 
-### Equalizer screen (speed and pitch)
-- Equalizer icon at the top of now-playing (`ui/EqualizerScreen.kt`); Back or
-  the arrow returns. Frequency bands, if asked, go as more cards in its column.
-- Speed 0.50x-2.00x in 0.05 steps; pitch -12..+12 semitones (0.5x-2x); they are
-  independent. Reset sets 1.00x and 0. Saved as `speed_percent`,
-  `pitch_semitones`.
-- The screen only saves; the service watches the settings file and sets
-  `PlaybackParameters` on ExoPlayer (its Sonic processor), also at startup.
-- Other controllers cannot change speed or pitch, so the screen is always right.
-- Seek bar and synced lyrics timing follow the speed. The sleep timer minutes
-  and the play-count seconds stay real time.
-
 ### Tested for this step (on Linux, without the Android SDK)
-- 22 Kotlin unit tests (previous rule, tabs, language, sleep timer, play
-  counter, shuffle insert) passed with kotlinc 2.5.0 and JUnit 4.13.2, not
-  through Gradle. `LanguageTest` ran against a copy of the pure part of
-  `Language.kt`.
-- `cargo test --locked`: 54 passed (Rust unchanged). XML parses; Kotlin files
-  have no syntax errors (parse only).
-- Media3 1.11.2 source read for the previous-button paths.
+- 32 Kotlin unit tests passed (presets, custom, reset, storage, filter
+  response, limiter, previous rule and the earlier ones) with kotlinc 2.5.0 and
+  JUnit 4.13.2, not through Gradle. `LanguageTest` used a copy of the pure part
+  of `Language.kt`.
+- XML parses; Kotlin files have no syntax errors (parse only).
+- Media3 interfaces checked against the 1.11.2 source.
+- Rust is unchanged.
 
 ### NOT tested for this step
-Gradle build, Android/Compose type check, R8, and everything on a phone (sound
-quality at other speeds and pitches included). No unit test covers
-`PreviousRulePlayer`, the service or the screens: they need Android classes.
+Gradle build, Android/Compose type check, R8, the screen's layout and gestures,
+and any sound on a phone. No unit test covers `EqProcessor`, `DeviceEffects`,
+the service or the screens: they need Android classes.
 
-### Phone checklist for this step
-Previous before and after the threshold from now-playing, mini-player,
-notification, lock screen, headset and Bluetooth; 0 s, 5 s, 30 s, kept after
-restart; seek back under the threshold then press; first song with repeat off and
-all; repeat one; shuffle; paused. Equalizer: both sliders while playing, seek,
-next, previous, repeat; reset; restart the app and swipe it away; background;
-notification progress; synced lyrics at 2x; sleep timer; a file from another
-app; English and Persian; landscape.
+### Phone checklist: equalizer
+Each band and preset while playing; double-tap; page scroll versus slider drag;
+switch off and on; each effect with speaker, wired and Bluetooth headphones (and
+with Dolby Atmos on/off on the 14T); save, apply, overwrite, rename, delete,
+duplicate warning; restart the app; seek, next, previous, repeat, gapless album;
+speed and pitch at both ends with +12 dB; background and notification; a file
+from another app; narrow screen, large font, landscape, Persian.
+
+### Phone checklist: previous button
+Before and after the threshold from now-playing, mini-player, notification, lock
+screen, headset and Bluetooth; 0, 5, 30 s kept after restart; seek back under
+the threshold then press; first song with repeat off and all; repeat one;
+shuffle; paused.
 
 ### Bug: tapping a song did nothing (after sleep timer + all-five update)
 - Root cause: `PlaybackService.SessionCallback.onConnect` (added with the sleep
@@ -591,3 +618,5 @@ headphones, calls, deny notifications, last row above the mini-player.
 - 2026-12-28: New Previous button setting: after a chosen time (5 seconds at
   first) it restarts the current song instead. New Equalizer screen on
   now-playing to change playback speed and pitch.
+- 2026-12-28: A real 5-band equalizer with built-in and your own presets, plus
+  bass boost, surround and loudness where the phone supports them.

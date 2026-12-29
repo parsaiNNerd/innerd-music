@@ -17,6 +17,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
@@ -45,6 +47,8 @@ class PlaybackService : MediaSessionService() {
     private var exo: ExoPlayer? = null
     private var stopWatchingSettings: (() -> Unit)? = null
     private var covers: CoverBitmapLoader? = null
+    private val equalizer = EqProcessor()
+    private val effects = DeviceEffects()
 
     // Lives here, so it runs with the screen off and the app swiped away. The player
     // keeps the phone awake while playing, so no alarm or wake lock of our own.
@@ -60,7 +64,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         // Audio renderers only, so R8 can drop the video and text parts of ExoPlayer.
         val audioOnly = RenderersFactory { handler, _, audioListener, _, _ ->
-            arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener))
+            val sink = DefaultAudioSink.Builder(this).setAudioProcessors(arrayOf(equalizer)).build()
+            arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener, sink))
         }
         // Local files need little buffering.
         val loadControl = DefaultLoadControl.Builder()
@@ -78,6 +83,9 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        // Known from the start, so the effects can be attached before anything plays.
+        player.audioSessionId = Util.generateAudioSessionId(this)
+        effects.probe(player.audioSessionId)
         // Prepare the next track early for gapless changes.
         player.preloadConfiguration = ExoPlayer.PreloadConfiguration(5_000_000L)
         val preferences = getSharedPreferences("player", MODE_PRIVATE)
@@ -131,6 +139,11 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                val sound = Settings(this@PlaybackService).sound
+                effects.apply(audioSessionId, sound.enabled, sound.values)
+            }
+
             override fun onRepeatModeChanged(repeatMode: Int) {
                 preferences.edit().putInt("repeat", repeatMode).apply()
             }
@@ -156,8 +169,13 @@ class PlaybackService : MediaSessionService() {
         val settings = Settings(this)
         val applySaved = {
             outer.replaySeconds = settings.replaySeconds
-            player.playbackParameters =
-                PlaybackParameters(speedFactor(settings.speedPercent), pitchFactor(settings.pitchSemitones))
+            val sound = settings.sound
+            player.playbackParameters = PlaybackParameters(
+                speedFactor(sound.values.speedPercent),
+                pitchFactor(sound.values.pitchSemitones),
+            )
+            equalizer.gains = if (sound.enabled) sound.values.bands else FLAT_BANDS
+            effects.apply(player.audioSessionId, sound.enabled, sound.values)
         }
         applySaved()
         stopWatchingSettings = settings.watch(applySaved)
@@ -306,6 +324,7 @@ class PlaybackService : MediaSessionService() {
         recorder.shutdown()
         stopWatchingSettings?.invoke()
         stopWatchingSettings = null
+        effects.release()
         exo = null
         session?.let {
             it.player.release()

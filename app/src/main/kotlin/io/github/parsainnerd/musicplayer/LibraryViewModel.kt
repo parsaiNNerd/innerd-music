@@ -26,7 +26,12 @@ import io.github.parsainnerd.musicplayer.core.Playlist
 import io.github.parsainnerd.musicplayer.core.Song
 import io.github.parsainnerd.musicplayer.core.SongLibrary
 import io.github.parsainnerd.musicplayer.core.SortOrder
+import io.github.parsainnerd.musicplayer.playback.BuiltInPreset
 import io.github.parsainnerd.musicplayer.playback.PlayerConnection
+import io.github.parsainnerd.musicplayer.playback.SoundState
+import io.github.parsainnerd.musicplayer.playback.UserPreset
+import io.github.parsainnerd.musicplayer.playback.cleanPresetName
+import io.github.parsainnerd.musicplayer.playback.nextPresetId
 import io.github.parsainnerd.musicplayer.playback.toMediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -125,9 +130,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var shownLanguage = ""
     var replaySeconds by mutableStateOf(settings.replaySeconds)
         private set
-    var speedPercent by mutableStateOf(settings.speedPercent)
+    var sound by mutableStateOf(settings.sound)
         private set
-    var pitchSemitones by mutableStateOf(settings.pitchSemitones)
+    var soundPresets by mutableStateOf(settings.soundPresets)
         private set
 
     /** Set when the now-playing screen should open, for a file from another app. */
@@ -299,15 +304,43 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         settings.replaySeconds = seconds
     }
 
-    // The playback service watches the settings and applies these at once.
-    fun chooseSpeed(percent: Int) {
-        speedPercent = percent
-        settings.speedPercent = percent
+    // The playback service watches the settings and applies the sound at once.
+    fun changeSound(change: (SoundState) -> SoundState) {
+        val next = change(sound)
+        if (next == sound) return
+        sound = next
+        settings.sound = next
     }
 
-    fun choosePitch(semitones: Int) {
-        pitchSemitones = semitones
-        settings.pitchSemitones = semitones
+    fun saveSoundPreset(name: String) {
+        val preset = UserPreset(nextPresetId(soundPresets), cleanPresetName(name), sound.values)
+        keepPresets(soundPresets + preset)
+        changeSound { it.withUser(preset) }
+    }
+
+    fun overwriteSoundPreset(id: Long) {
+        val values = sound.values
+        keepPresets(soundPresets.map { if (it.id == id) it.copy(values = values) else it })
+        soundPresets.firstOrNull { it.id == id }?.let { preset -> changeSound { it.withUser(preset) } }
+    }
+
+    fun renameSoundPreset(id: Long, name: String) =
+        keepPresets(soundPresets.map { if (it.id == id) it.copy(name = cleanPresetName(name)) else it })
+
+    fun deleteSoundPreset(preset: UserPreset) {
+        keepPresets(soundPresets.filter { it.id != preset.id })
+        changeSound {
+            if (it.selection == preset.selection) {
+                it.copy(selection = BuiltInPreset.CUSTOM.name, customBands = it.values.bands)
+            } else {
+                it
+            }
+        }
+    }
+
+    private fun keepPresets(presets: List<UserPreset>) {
+        soundPresets = presets
+        settings.soundPresets = presets
     }
 
     fun chooseTheme(chosen: AppTheme) {
