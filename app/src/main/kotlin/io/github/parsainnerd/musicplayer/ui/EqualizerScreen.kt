@@ -71,6 +71,7 @@ internal fun EqualizerView(viewModel: LibraryViewModel, onClose: () -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
         PresetChips(viewModel)
         Bands(viewModel)
+        ClearVoice(viewModel)
         Effects(viewModel)
         SoundSlider(
             title = stringResource(R.string.speed),
@@ -140,6 +141,37 @@ private fun Bands(viewModel: LibraryViewModel) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ClearVoice(viewModel: LibraryViewModel) {
+    val sound = viewModel.sound
+    val title = stringResource(R.string.clear_voice)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(26.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(title, fontSize = 17.sp)
+                Text(
+                    stringResource(R.string.clear_voice_explained),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = sound.values.clearVoice,
+                enabled = sound.enabled,
+                onCheckedChange = { on -> viewModel.changeSound { it.withClearVoice(on) } },
+                modifier = Modifier.semantics { contentDescription = title },
+            )
         }
     }
 }

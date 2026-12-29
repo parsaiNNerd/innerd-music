@@ -155,4 +155,9 @@
     <string name="virtualizer_hint">Best heard with headphones.</string>
     <string name="loudness_enhancer">Loudness enhancer</string>
     <string name="percent_value">%1$d%%</string>
+    <string name="crossfade">Crossfade</string>
+    <string name="crossfade_off">Off</string>
+    <string name="crossfade_explained">The next song fades in while the current one fades out. Skipping is instant. When off, songs follow each other without a gap.</string>
+    <string name="clear_voice">Clear voice</string>
+    <string name="clear_voice_explained">Brings voices forward, with less boom and softer highs.</string>
 </resources>

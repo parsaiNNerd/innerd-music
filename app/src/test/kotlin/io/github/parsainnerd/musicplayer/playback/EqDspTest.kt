@@ -18,13 +18,18 @@ class EqDspTest {
     private fun sine(hertz: Int, amplitude: Double): ShortArray =
         ShortArray(rate) { (amplitude * sin(2 * PI * hertz * it / rate)).toInt().toShort() }
 
-    private fun run(input: ShortArray, gains: List<Int>, start: List<Int> = gains): ShortArray {
+    private fun run(
+        input: ShortArray,
+        gains: List<Int>,
+        start: List<Int> = gains,
+        voice: Boolean = false,
+    ): ShortArray {
         fun buffer() = ByteBuffer.allocate(input.size * 2).order(ByteOrder.nativeOrder())
         val from = buffer()
         input.forEach { from.putShort(it) }
         from.flip()
         val to = buffer()
-        EqDsp(rate, 1, start).process(from, to, gains)
+        EqDsp(rate, 1, start, voice).process(from, to, gains, voice)
         to.flip()
         return ShortArray(input.size) { to.short }
     }
@@ -66,5 +71,25 @@ class EqDspTest {
         val input = sine(910, 3000.0)
         val output = run(input, listOf(0, 0, 6, 0, 0), start = FLAT_BANDS)
         assertEquals(6.0, 20 * log10(level(output) / level(input)), 0.5)
+    }
+
+    @Test
+    fun clearVoiceLiftsVoicesAndLowersBoomAndHarshness() {
+        fun voiced(hertz: Int): Double {
+            val input = sine(hertz, 3000.0)
+            return 20 * log10(level(run(input, FLAT_BANDS, voice = true)) / level(input))
+        }
+        assertTrue(voiced(1500) > 3.0)
+        assertTrue(voiced(3000) > 2.0)
+        assertTrue(voiced(100) < -1.5)
+        assertTrue(voiced(9000) < -1.0)
+    }
+
+    @Test
+    fun clearVoiceWithFullBoostDoesNotWrapAround() {
+        val output = run(sine(1500, 32767.0), listOf(12, 12, 12, 12, 12), voice = true)
+        val jumps = (1 until output.size).maxOf { abs(output[it] - output[it - 1]) }
+        // A wrapped sample would jump by about the whole range (65000).
+        assertTrue(jumps < 30000)
     }
 }

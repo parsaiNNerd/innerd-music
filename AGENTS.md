@@ -172,9 +172,62 @@ virtualizer and loudness enhancer.
 
 ## Current status
 
-- Date: 2026-12-28. **Full equalizer done in code** (after the previous-button
-  threshold). No AI has built this APK or run it on a phone.
-- Next step: push, let CI build, then run the two phone checklists just below.
+- Date: 2026-12-29. **Clear voice, crossfade/gapless and README.md done in
+  code.** No AI has built this APK or run it on a phone.
+- Next step: push, let CI build, then run the phone checklists just below.
+
+### Clear voice
+- Switch in the Equalizer screen under the bands (`clear_voice`). Five extra
+  peaking filters in `EqDsp`, added to the bands, same limiter:
+  150 Hz -4 dB (Q 0.8), 600 Hz +2 (Q 0.8), 1500 Hz +3 (Q 0.9),
+  3200 Hz +3 (Q 1.0), 8500 Hz -3 (Q 1.2) (`CLEAR_VOICE_FILTERS`).
+- The equalizer switch turns it off too. Switching it does not change the
+  marked chip; built-in presets leave it as it is. Saved presets hold it (older
+  saved presets load with it off). Reset turns it off.
+
+### Crossfade and gapless
+- Settings > Crossfade: 0-12 s, default 0 = off (`crossfade_seconds`).
+- Off: ExoPlayer's playlist is gapless and preloads the next song (5 s).
+  Silence recorded inside a file is not removed. `EqProcessor` now keeps its
+  filters across flushes of the same format, so boundaries stay clean.
+- On: `Crossfader.kt` (timing in `CrossfadePlan.kt`, tested). 4 s ahead, a
+  second ExoPlayer (same audio session, own EQ processor, no audio focus) is
+  prepared at the fade's start. Then the main player moves to the next song and
+  fades in while the second one finishes the old song. Equal-power curves,
+  40 ms steps. The screen and notification show the new song when it starts.
+- Seconds are listening time at any speed. A fade is at most half of either
+  song. Manual next/previous, seeking and a new queue are instant. Pause, call,
+  unplugging headphones, sleep timer pause or Stop end the fade at once; the
+  old song's tail is not resumed.
+- No crossfade: repeat one, last song with repeat off, a queue of one, sleep
+  "End of current song", seeking into the last seconds, or the second player
+  not ready in time (then it is gapless).
+- During a fade, previous follows its usual rule on the new song, so within the
+  threshold it goes back to the song that was fading out.
+- Known limit: the handover between the two players can leave a tiny hiccup in
+  the outgoing song; judge it on the phone. During a fade, ducking for a
+  notification sound lowers only the new song.
+
+### README
+`README.md` with `docs/logo.svg` ("iNN"). No screenshots section: the repo has
+no screenshots.
+
+### Tested for this step (on Linux, without the Android SDK)
+- 43 Kotlin unit tests passed with kotlinc 2.5.0 and JUnit 4.13.2, not through
+  Gradle (`LanguageTest` used a copy of the pure part of `Language.kt`).
+- XML and SVG parse; Kotlin files have no syntax errors (parse only).
+
+### NOT tested for this step
+Gradle build, Android/Compose type check, R8, anything on a phone, and the
+README as shown on GitHub. No unit test covers `Crossfader` or the service.
+
+### Phone checklist: crossfade, gapless, clear voice
+Crossfade 0 with a gapless album; 3 and 12 s: screen off, notification,
+Bluetooth; next/previous/seek during and just before a fade; pause, call and
+unplug during a fade; repeat one and all, shuffle, Play next, short songs, last
+song; sleep timer minutes and End of current song; speed 0.5x and 2x; EQ and
+effects during a fade; off again while fading; restart keeps the value. Clear
+voice on and off while playing, with +12 dB bands, saved preset, Reset, Persian.
 
 ### Equalizer
 - Equalizer icon at the top of now-playing (`ui/EqualizerScreen.kt`,
@@ -227,7 +280,7 @@ virtualizer and loudness enhancer.
   Media3 notification button uses this one). Do not hand the bare ExoPlayer to
   the session.
 
-### Tested for this step (on Linux, without the Android SDK)
+### Tested for the equalizer (on Linux, without the Android SDK)
 - 32 Kotlin unit tests passed (presets, custom, reset, storage, filter
   response, limiter, previous rule and the earlier ones) with kotlinc 2.5.0 and
   JUnit 4.13.2, not through Gradle. `LanguageTest` used a copy of the pure part
@@ -236,7 +289,7 @@ virtualizer and loudness enhancer.
 - Media3 interfaces checked against the 1.11.2 source.
 - Rust is unchanged.
 
-### NOT tested for this step
+### NOT tested for the equalizer
 Gradle build, Android/Compose type check, R8, the screen's layout and gestures,
 and any sound on a phone. No unit test covers `EqProcessor`, `DeviceEffects`,
 the service or the screens: they need Android classes.
@@ -620,3 +673,5 @@ headphones, calls, deny notifications, last row above the mini-player.
   now-playing to change playback speed and pitch.
 - 2026-12-28: A real 5-band equalizer with built-in and your own presets, plus
   bass boost, surround and loudness where the phone supports them.
+- 2026-12-29: Clear voice in the equalizer, a crossfade setting (0 to 12
+  seconds) with gapless playback when off, and a README.

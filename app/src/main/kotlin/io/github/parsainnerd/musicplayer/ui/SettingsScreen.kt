@@ -45,6 +45,7 @@ import io.github.parsainnerd.musicplayer.LibraryTab
 import io.github.parsainnerd.musicplayer.LibraryViewModel
 import io.github.parsainnerd.musicplayer.R
 import io.github.parsainnerd.musicplayer.core.SortOrder
+import io.github.parsainnerd.musicplayer.playback.MAX_CROSSFADE_SECONDS
 import io.github.parsainnerd.musicplayer.playback.MAX_REPLAY_SECONDS
 import io.github.parsainnerd.musicplayer.visibleTabs
 
@@ -137,6 +138,34 @@ internal fun SettingsScreen(viewModel: LibraryViewModel, onClose: () -> Unit) {
                             } else {
                                 stringResource(R.string.replay_explained, seconds)
                             },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+                Section(R.string.crossfade) {
+                    val seconds = viewModel.crossfadeSeconds
+                    val label = stringResource(R.string.crossfade)
+                    val shown = if (seconds == 0) {
+                        stringResource(R.string.crossfade_off)
+                    } else {
+                        stringResource(R.string.seconds_short, seconds)
+                    }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(label, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                            Text(shown, fontSize = 17.sp, color = MaterialTheme.colorScheme.primary)
+                        }
+                        IntSlider(
+                            seconds,
+                            0..MAX_CROSSFADE_SECONDS,
+                            1,
+                            label,
+                            shown,
+                            onChange = viewModel::chooseCrossfade,
+                        )
+                        Text(
+                            stringResource(R.string.crossfade_explained),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                         )

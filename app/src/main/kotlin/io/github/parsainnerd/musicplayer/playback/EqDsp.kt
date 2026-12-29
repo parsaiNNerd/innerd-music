@@ -16,12 +16,18 @@ private const val Q = 0.9
 private const val CEILING = 32767.0
 
 /**
- * Five peaking filters on 16-bit PCM, followed by a limiter so that boosts never clip.
+ * The five bands and the clear voice filters, all peaking, on 16-bit PCM, followed by a limiter so that boosts never clip.
  * One instance per audio format; used by the playback thread only.
  */
-class EqDsp(private val sampleRate: Int, private val channels: Int, gains: List<Int>) {
-    private val bands = BAND_FREQUENCIES.size
-    private val current = DoubleArray(bands) { gains[it].toDouble() }
+class EqDsp(
+    private val sampleRate: Int,
+    private val channels: Int,
+    gains: List<Int>,
+    clearVoice: Boolean = false,
+) {
+    private val own = BAND_FREQUENCIES.size
+    private val bands = own + CLEAR_VOICE_FILTERS.size
+    private val current = DoubleArray(bands) { wanted(it, gains, clearVoice) }
     // b0, b1, b2, a1, a2 of each band.
     private val coefficients = Array(bands) { DoubleArray(5) }
     private val state1 = Array(bands) { DoubleArray(channels) }
@@ -34,10 +40,17 @@ class EqDsp(private val sampleRate: Int, private val channels: Int, gains: List<
         for (band in 0 until bands) design(band)
     }
 
+    private fun wanted(filter: Int, gains: List<Int>, clearVoice: Boolean): Double = when {
+        filter < own -> gains[filter].toDouble()
+        clearVoice -> CLEAR_VOICE_FILTERS[filter - own].gainDb.toDouble()
+        else -> 0.0
+    }
+
     /** RBJ peaking filter. A band too close to half the sample rate is left out. */
     private fun design(band: Int) {
         val c = coefficients[band]
-        val frequency = BAND_FREQUENCIES[band]
+        val frequency = if (band < own) BAND_FREQUENCIES[band] else CLEAR_VOICE_FILTERS[band - own].hertz
+        val q = if (band < own) Q else CLEAR_VOICE_FILTERS[band - own].q
         if (current[band] == 0.0 || frequency >= sampleRate * 0.45) {
             c[0] = 1.0
             for (i in 1..4) c[i] = 0.0
@@ -47,7 +60,7 @@ class EqDsp(private val sampleRate: Int, private val channels: Int, gains: List<
         }
         val a = 10.0.pow(current[band] / 40)
         val w = 2 * PI * frequency / sampleRate
-        val alpha = sin(w) / (2 * Q)
+        val alpha = sin(w) / (2 * q)
         val a0 = 1 + alpha / a
         c[0] = (1 + alpha * a) / a0
         c[1] = -2 * cos(w) / a0
@@ -57,13 +70,13 @@ class EqDsp(private val sampleRate: Int, private val channels: Int, gains: List<
     }
 
     /** Reads all whole frames of [input] and writes as many to [output]. */
-    fun process(input: ByteBuffer, output: ByteBuffer, target: List<Int>) {
+    fun process(input: ByteBuffer, output: ByteBuffer, target: List<Int>, clearVoice: Boolean = false) {
         var frames = input.remaining() / (2 * channels)
         while (frames > 0) {
             val count = minOf(frames, BLOCK_FRAMES)
             var flat = limit > 0.9999
             for (band in 0 until bands) {
-                val wanted = target[band].toDouble()
+                val wanted = wanted(band, target, clearVoice)
                 if (current[band] != wanted) {
                     current[band] += (wanted - current[band]).coerceIn(-GAIN_STEP, GAIN_STEP)
                     design(band)

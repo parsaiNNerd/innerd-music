@@ -49,6 +49,8 @@ class PlaybackService : MediaSessionService() {
     private var covers: CoverBitmapLoader? = null
     private val equalizer = EqProcessor()
     private val effects = DeviceEffects()
+    private val tailEqualizer = EqProcessor()
+    private var crossfader: Crossfader? = null
 
     // Lives here, so it runs with the screen off and the app swiped away. The player
     // keeps the phone awake while playing, so no alarm or wake lock of our own.
@@ -62,27 +64,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        // Audio renderers only, so R8 can drop the video and text parts of ExoPlayer.
-        val audioOnly = RenderersFactory { handler, _, audioListener, _, _ ->
-            val sink = DefaultAudioSink.Builder(this).setAudioProcessors(arrayOf(equalizer)).build()
-            arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener, sink))
-        }
-        // Local files need little buffering.
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMsForLocalPlayback(2_000, 15_000, 250, 500)
-            .build()
-        val player = ExoPlayer.Builder(this, audioOnly)
-            .setLoadControl(loadControl)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                /* handleAudioFocus = */ true,
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .build()
+        val player = buildPlayer(equalizer, ownsAudioFocus = true)
         // Known from the start, so the effects can be attached before anything plays.
         player.audioSessionId = Util.generateAudioSessionId(this)
         effects.probe(player.audioSessionId)
@@ -164,6 +146,19 @@ class PlaybackService : MediaSessionService() {
         })
 
         exo = player
+        // The second player shares the audio session, so the effects cover it too.
+        val fader = Crossfader(
+            player,
+            handler,
+            createTail = {
+                buildPlayer(tailEqualizer, ownsAudioFocus = false).also {
+                    it.audioSessionId = player.audioSessionId
+                }
+            },
+            stopsAtEndOfSong = { sleep.state.endOfSong },
+        )
+        player.addListener(fader)
+        crossfader = fader
         // Saved choices apply now, and again the moment they change on screen.
         val outer = PreviousRulePlayer(player)
         val settings = Settings(this)
@@ -174,7 +169,12 @@ class PlaybackService : MediaSessionService() {
                 speedFactor(sound.values.speedPercent),
                 pitchFactor(sound.values.pitchSemitones),
             )
-            equalizer.gains = if (sound.enabled) sound.values.bands else FLAT_BANDS
+            listOf(equalizer, tailEqualizer).forEach {
+                it.gains = if (sound.enabled) sound.values.bands else FLAT_BANDS
+                it.clearVoice = sound.enabled && sound.values.clearVoice
+            }
+            fader.parameters = player.playbackParameters
+            fader.seconds = settings.crossfadeSeconds
             effects.apply(player.audioSessionId, sound.enabled, sound.values)
         }
         applySaved()
@@ -197,6 +197,31 @@ class PlaybackService : MediaSessionService() {
         val notification = DefaultMediaNotificationProvider.Builder(this).build()
         notification.setSmallIcon(R.drawable.ic_note)
         setMediaNotificationProvider(notification)
+    }
+
+    /** The main player and the crossfade's second one differ only in audio focus. */
+    private fun buildPlayer(processor: EqProcessor, ownsAudioFocus: Boolean): ExoPlayer {
+        // Audio renderers only, so R8 can drop the video and text parts of ExoPlayer.
+        val audioOnly = RenderersFactory { handler, _, audioListener, _, _ ->
+            val sink = DefaultAudioSink.Builder(this).setAudioProcessors(arrayOf(processor)).build()
+            arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener, sink))
+        }
+        // Local files need little buffering.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMsForLocalPlayback(2_000, 15_000, 250, 500)
+            .build()
+        return ExoPlayer.Builder(this, audioOnly)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus = */ ownsAudioFocus,
+            )
+            .setHandleAudioBecomingNoisy(ownsAudioFocus)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
     }
 
     private inner class SessionCallback : MediaSession.Callback {
@@ -284,6 +309,8 @@ class PlaybackService : MediaSessionService() {
         exo?.pauseAtEndOfMediaItems = sleep.state.endOfSong
         session.setSessionExtras(sleep.state.toBundle())
         runSleepTimer()
+        // "End of current song" leaves no next song to fade into.
+        crossfader?.schedule()
     }
 
     /** Fades, pauses or waits, as the timer says. One delayed message, no polling. */
@@ -298,7 +325,7 @@ class PlaybackService : MediaSessionService() {
             session.setSessionExtras(sleep.state.toBundle())
         }
         // After the pause, so the end of the fade is not heard at full volume.
-        player.volume = step.volume
+        crossfader?.volume = step.volume
         step.delayMs?.let { handler.postDelayed(sleepTick, it) }
     }
 
@@ -325,6 +352,8 @@ class PlaybackService : MediaSessionService() {
         stopWatchingSettings?.invoke()
         stopWatchingSettings = null
         effects.release()
+        crossfader?.release()
+        crossfader = null
         exo = null
         session?.let {
             it.player.release()

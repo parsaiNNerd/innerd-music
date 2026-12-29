@@ -66,6 +66,34 @@ class SoundTest {
     }
 
     @Test
+    fun clearVoiceKeepsTheChipAndResetTurnsItOff() {
+        val rock = SoundState().withBuiltIn(BuiltInPreset.ROCK).withClearVoice(true)
+        assertEquals("ROCK", rock.selection)
+        assertTrue(rock.values.clearVoice)
+        assertTrue(rock.withBuiltIn(BuiltInPreset.POP).values.clearVoice)
+        assertEquals(false, rock.reset().values.clearVoice)
+    }
+
+    @Test
+    fun clearVoiceIsSavedWithAPreset() {
+        val saved = UserPreset(1, "Talk", SoundValues(clearVoice = true))
+        assertEquals(listOf(saved), decodePresets(encodePresets(listOf(saved))))
+        assertNull(twinOf(listOf(saved), SoundValues()))
+        assertTrue(SoundState().withUser(saved).values.clearVoice)
+        // A preset stored before clear voice existed.
+        val old = encodePresets(listOf(saved)).substringBeforeLast('\t')
+        assertEquals(false, decodePresets(old).single().values.clearVoice)
+    }
+
+    @Test
+    fun clearVoiceGains() {
+        assertEquals(
+            listOf(150 to -4, 600 to 2, 1500 to 3, 3200 to 3, 8500 to -3),
+            CLEAR_VOICE_FILTERS.map { it.hertz to it.gainDb },
+        )
+    }
+
+    @Test
     fun presetsSurviveStorage() {
         val presets = listOf(
             UserPreset(1, "ماشین, شب", SoundValues(listOf(-12, 0, 1, 2, 12), EffectSetting(true, 0), speedPercent = 50)),

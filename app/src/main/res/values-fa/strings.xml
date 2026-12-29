@@ -152,4 +152,9 @@
     <string name="virtualizer_hint">با هدفون بهتر شنیده می‌شود.</string>
     <string name="loudness_enhancer">تقویت بلندی صدا</string>
     <string name="percent_value">٪%1$d</string>
+    <string name="crossfade">محو متقاطع</string>
+    <string name="crossfade_off">خاموش</string>
+    <string name="crossfade_explained">آهنگ بعدی آرام شروع می‌شود و آهنگ فعلی آرام محو می‌شود. رفتن به آهنگ قبل یا بعد فوری است. در حالت خاموش، آهنگ‌ها بدون مکث پشت سر هم پخش می‌شوند.</string>
+    <string name="clear_voice">وضوح صدای خواننده</string>
+    <string name="clear_voice_explained">صدای خواننده را جلو می‌آورد و بم و زیرِ آزاردهنده را کمتر می‌کند.</string>
 </resources>

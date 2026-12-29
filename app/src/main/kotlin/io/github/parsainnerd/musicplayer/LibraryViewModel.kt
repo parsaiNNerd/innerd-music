@@ -130,6 +130,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var shownLanguage = ""
     var replaySeconds by mutableStateOf(settings.replaySeconds)
         private set
+    var crossfadeSeconds by mutableStateOf(settings.crossfadeSeconds)
+        private set
     var sound by mutableStateOf(settings.sound)
         private set
     var soundPresets by mutableStateOf(settings.soundPresets)
@@ -341,6 +343,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private fun keepPresets(presets: List<UserPreset>) {
         soundPresets = presets
         settings.soundPresets = presets
+    }
+
+    fun chooseCrossfade(seconds: Int) {
+        crossfadeSeconds = seconds
+        settings.crossfadeSeconds = seconds
     }
 
     fun chooseTheme(chosen: AppTheme) {

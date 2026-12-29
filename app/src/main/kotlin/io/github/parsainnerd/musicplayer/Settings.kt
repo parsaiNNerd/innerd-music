@@ -6,6 +6,7 @@ import io.github.parsainnerd.musicplayer.core.SortOrder
 import io.github.parsainnerd.musicplayer.playback.BuiltInPreset
 import io.github.parsainnerd.musicplayer.playback.DEFAULT_REPLAY_SECONDS
 import io.github.parsainnerd.musicplayer.playback.DEFAULT_STRENGTH
+import io.github.parsainnerd.musicplayer.playback.MAX_CROSSFADE_SECONDS
 import io.github.parsainnerd.musicplayer.playback.EffectSetting
 import io.github.parsainnerd.musicplayer.playback.MAX_PITCH
 import io.github.parsainnerd.musicplayer.playback.MAX_REPLAY_SECONDS
@@ -62,6 +63,11 @@ class Settings(context: Context) {
         get() = preferences.getInt("replay_seconds", DEFAULT_REPLAY_SECONDS).coerceIn(0, MAX_REPLAY_SECONDS)
         set(value) = preferences.edit().putInt("replay_seconds", value).apply()
 
+    /** 0 is off: songs follow each other without a gap. */
+    var crossfadeSeconds: Int
+        get() = preferences.getInt("crossfade_seconds", 0).coerceIn(0, MAX_CROSSFADE_SECONDS)
+        set(value) = preferences.edit().putInt("crossfade_seconds", value).apply()
+
     /** Saved in one step, so a watcher never sees half a preset. */
     var sound: SoundState
         get() {
@@ -79,6 +85,7 @@ class Settings(context: Context) {
                     speedPercent = preferences.getInt("speed_percent", NORMAL_SPEED).coerceIn(MIN_SPEED, MAX_SPEED),
                     pitchSemitones = preferences.getInt("pitch_semitones", NORMAL_PITCH)
                         .coerceIn(-MAX_PITCH, MAX_PITCH),
+                    clearVoice = preferences.getBoolean("clear_voice", false),
                 ),
                 selection = preferences.getString("eq_selection", null)
                     ?: BuiltInPreset.FLAT.name,
@@ -94,6 +101,7 @@ class Settings(context: Context) {
             effect("virtualizer", value.values.virtualizer)
             effect("loudness", value.values.loudness)
             editor.putBoolean("eq_on", value.enabled)
+                .putBoolean("clear_voice", value.values.clearVoice)
                 .putString("eq_bands", encodeBands(value.values.bands))
                 .putInt("speed_percent", value.values.speedPercent)
                 .putInt("pitch_semitones", value.values.pitchSemitones)

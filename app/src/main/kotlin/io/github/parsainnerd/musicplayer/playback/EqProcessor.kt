@@ -17,7 +17,11 @@ internal class EqProcessor : BaseAudioProcessor() {
     @Volatile
     var gains: List<Int> = FLAT_BANDS
 
+    @Volatile
+    var clearVoice = false
+
     private var dsp: EqDsp? = null
+    private var format = 0 to 0
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
@@ -31,16 +35,21 @@ internal class EqProcessor : BaseAudioProcessor() {
         val dsp = dsp
         if (size == 0 || dsp == null) return
         val output = replaceOutputBuffer(size)
-        dsp.process(inputBuffer, output, gains)
+        dsp.process(inputBuffer, output, gains, clearVoice)
         output.flip()
     }
 
-    // A new track format or a seek: filters start from silence.
+    // Also called between gapless tracks, so the filters carry on unless the format
+    // changes. What is left in them after a seek dies away within milliseconds.
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
-        dsp = if (isActive) {
-            EqDsp(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, gains)
-        } else {
-            null
+        if (!isActive) {
+            dsp = null
+            return
+        }
+        val next = inputAudioFormat.sampleRate to inputAudioFormat.channelCount
+        if (dsp == null || next != format) {
+            format = next
+            dsp = EqDsp(next.first, next.second, gains, clearVoice)
         }
     }
 

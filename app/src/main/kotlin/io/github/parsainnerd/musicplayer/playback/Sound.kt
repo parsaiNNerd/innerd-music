@@ -17,6 +17,18 @@ val BAND_FREQUENCIES = listOf(60, 230, 910, 3600, 14000)
 const val MAX_BAND_GAIN = 12
 val FLAT_BANDS = listOf(0, 0, 0, 0, 0)
 
+/** One filter of the clear voice sound. */
+data class VoiceFilter(val hertz: Int, val gainDb: Int, val q: Double)
+
+/** Clear voice: less boom, more presence, softer highs. Added on top of the bands. */
+val CLEAR_VOICE_FILTERS = listOf(
+    VoiceFilter(150, -4, 0.8),
+    VoiceFilter(600, 2, 0.8),
+    VoiceFilter(1500, 3, 0.9),
+    VoiceFilter(3200, 3, 1.0),
+    VoiceFilter(8500, -3, 1.2),
+)
+
 const val DEFAULT_STRENGTH = 50
 const val MAX_PRESET_NAME = 40
 
@@ -57,11 +69,13 @@ data class SoundValues(
     val loudness: EffectSetting = EffectSetting(),
     val speedPercent: Int = NORMAL_SPEED,
     val pitchSemitones: Int = NORMAL_PITCH,
+    val clearVoice: Boolean = false,
 ) {
     fun soundsLike(other: SoundValues): Boolean =
         bands == other.bands && bass.heard == other.bass.heard &&
             virtualizer.heard == other.virtualizer.heard && loudness.heard == other.loudness.heard &&
-            speedPercent == other.speedPercent && pitchSemitones == other.pitchSemitones
+            speedPercent == other.speedPercent && pitchSemitones == other.pitchSemitones &&
+            clearVoice == other.clearVoice
 }
 
 /**
@@ -89,6 +103,9 @@ data class SoundState(
             },
         ),
     )
+
+    /** Its own switch, so the marked chip stays. */
+    fun withClearVoice(on: Boolean): SoundState = copy(values = values.copy(clearVoice = on))
 
     /** A built-in preset sets the bands only; Custom brings back the bands set by hand. */
     fun withBuiltIn(preset: BuiltInPreset): SoundState {
@@ -145,13 +162,15 @@ fun encodePresets(presets: List<UserPreset>): String = presets.joinToString("\n"
         if (v.virtualizer.on) 1 else 0, v.virtualizer.strength,
         if (v.loudness.on) 1 else 0, v.loudness.strength,
         v.speedPercent, v.pitchSemitones,
+        if (v.clearVoice) 1 else 0,
     ).joinToString("\t")
 }
 
 /** Damaged lines are left out. */
 fun decodePresets(text: String?): List<UserPreset> = text.orEmpty().split('\n').mapNotNull { line ->
     val fields = line.split('\t')
-    if (fields.size != 11) return@mapNotNull null
+    // Presets saved before clear voice have one field less.
+    if (fields.size !in 11..12) return@mapNotNull null
     val id = fields[0].toLongOrNull() ?: return@mapNotNull null
     val numbers = fields.drop(3).map { it.toIntOrNull() ?: return@mapNotNull null }
     fun effect(at: Int) = EffectSetting(numbers[at] == 1, numbers[at + 1].coerceIn(0, 100))
@@ -165,6 +184,7 @@ fun decodePresets(text: String?): List<UserPreset> = text.orEmpty().split('\n').
             effect(4),
             numbers[6].coerceIn(MIN_SPEED, MAX_SPEED),
             numbers[7].coerceIn(-MAX_PITCH, MAX_PITCH),
+            numbers.getOrNull(8) == 1,
         ),
     )
 }
